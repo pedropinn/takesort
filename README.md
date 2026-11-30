@@ -64,7 +64,7 @@ A câmera vem primeiro dos metadados (ExifTool), depois de arquivos associados e
 por último de regras de extensão. ARW identifica a fabricante Sony, não o modelo.
 Arquivos com mesmo nome-base e extensões diferentes na mesma pasta compartilham
 identificação quando ela falta; modelos divergentes são sinalizados. Também é
-possível associar, desassociar e atribuir uma câmera manualmente. Uma atribuição
+possível atribuir uma câmera manualmente pelo botão **Editar**. Uma atribuição
 manual vazia restaura a identificação automática. A correção manual tem prioridade.
 
 Cada arquivo tem 30 dias desde sua primeira detecção estável, persistidos em
@@ -151,8 +151,8 @@ diferentes que produziriam a mesma subpasta MM-DD exigem importações separadas
 
 Confira a árvore de destinos e confirme dentro do modal. Alterar uma opção
 exige revisar novamente. Fechar o modal ou pressionar Escape mantém a seleção.
-Câmera, data, associação e subpasta de destino ficam em **Ajustes dos arquivos
-selecionados**. O botão **Atualizar arquivos** fica à direita da navbar, ao lado
+Data e câmera são editadas no botão **Editar**, junto à seleção. O botão
+**Atualizar arquivos** fica à direita da navbar, ao lado
 de **Importar custom**. Quando a fila está vazia, a área principal mostra apenas
 **Sem arquivos pendentes.**; falhas de carregamento ou atualização continuam visíveis.
 O modo automático e o vencimento de 30 dias continuam usando as regras originais.
@@ -172,9 +172,15 @@ arquivos selecionados. O vencimento automático continua sem descrições.
 
 ## Datas de gravação e edição em lote
 
-Selecione fotos, vídeos ou proxies e use **Editar data**, junto aos controles de
-seleção. Áudios e outros tipos não são alterados pelo editor. A edição muda o dia
-na fila e nas pastas; os metadados são gravados somente na importação. O horário
+Selecione fotos, vídeos ou proxies e use **Editar**, junto aos controles de
+seleção. Áudios e outros tipos não são alterados pelo editor. O editor preenche
+a câmera identificada quando a seleção tem uma câmera comum.
+Se houver câmeras diferentes, o campo indica valores diferentes; mantê-lo sem
+editar preserva as câmeras de cada arquivo. Editar atribui a câmera informada à
+seleção; apagar restaura a identificação automática. Apenas os campos alterados
+são enviados, permitindo corrigir somente a câmera sem mudar as datas.
+A edição da data muda o dia na fila e nas pastas; os metadados são gravados
+somente na importação. O horário
 original é preservado, usando o nome DJI/CAM quando necessário e 00:00:00 quando
 não houver horário conhecido. Cancelar não modifica a seleção.
 

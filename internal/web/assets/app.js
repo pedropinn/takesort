@@ -92,7 +92,7 @@ function selectionBox(files, existing) {
 function options() {
   if (importMode === "default") return {ids: chosenFiles().map(f => f.id), layout: "default", descriptions: defaultDescriptions};
   return {
-    ids: chosenFiles().map(f => f.id), descriptions, subfolder: $("subfolder").value,
+    ids: chosenFiles().map(f => f.id), descriptions,
     custom: {mergeDays: $("merge-days").checked, exactDays: $("exact-days").checked, separateCameras: $("separate-cameras").checked, description: mergedDescription}
   };
 }
@@ -113,7 +113,6 @@ async function load(initial = false) {
     if (!state.options.custom && state.options.layout === "default") defaultDescriptions = state.options.descriptions || {};
     else descriptions = state.options.descriptions || {};
     // New imports start with the three optional divisions unchecked.
-    $("subfolder").value = state.options.subfolder || "";
   }
   render(); renderNotifications();
 }
@@ -212,11 +211,6 @@ function destinationTree(items) {
   for (const item of items.filter(p => p.action !== "move")) lines.push(`${item.action === "delete" ? "EXCLUIR" : "PRESERVAR"}: ${item.source}`);
   return lines.join("\n");
 }
-async function update(body) {
-  const ids = chosenFiles().map(f => f.id);
-  if (!ids.length) throw Error("Selecione arquivos primeiro.");
-  await api("update", {ids, ...body}); invalidate(); await load(); modalSummary(); report("Ajustes aplicados à seleção.", false);
-}
 function action(id, fn) { $(id).onclick = () => Promise.resolve().then(fn).catch(report); }
 function openImport(mode) {
   importMode = mode;
@@ -255,22 +249,33 @@ $("merge-days").onchange = () => {
 };
 $("exact-days").onchange = invalidate;
 $("separate-cameras").onchange = invalidate;
-$("subfolder").oninput = invalidate;
-action("camera", () => update({camera: $("camera-input").value}));
 function dateFiles() { return chosenFiles().filter(f => ["photos", "videos", "proxy"].includes(f.kind)); }
+let editorDateChanged = false, editorCameraChanged = false;
+$("date-input").oninput = () => { editorDateChanged = true; };
+$("camera-input").oninput = () => { editorCameraChanged = true; };
 action("edit-date", () => {
- const files=dateFiles(); if(!files.length) return;
- $("date-summary").textContent=`${files.length} de ${chosenFiles().length} arquivos selecionados serão alterados. Áudios e outros tipos ficam fora da edição.`;
- $("date-input").value=files.every(f=>f.date===files[0].date)?files[0].date:""; $("date-error").textContent=""; $("date-dialog").showModal();
+ const files = dateFiles(); if (!files.length) return;
+ $("date-summary").textContent = `${files.length} arquivos selecionados. Altere a data, a câmera ou ambos; campos não editados serão preservados.`;
+ $("date-input").value = files.every(f => f.date === files[0].date) ? files[0].date : "";
+ const sameCamera = files.every(f => (f.camera || "") === (files[0].camera || ""));
+ $("camera-input").value = sameCamera ? files[0].camera || "" : "";
+ $("camera-input").placeholder = sameCamera ? "Câmera não identificada" : "Câmeras diferentes — mantenha para não alterar";
+ editorDateChanged = editorCameraChanged = false;
+ $("date-error").textContent = ""; $("date-dialog").showModal();
 });
-action("cancel-date",()=>$("date-dialog").close());
-action("apply-date",async()=>{
- if(!$("date-input").reportValidity()) return;
- $("apply-date").disabled=true;
- try { await api("update",{ids:dateFiles().map(f=>f.id),date:$("date-input").value});invalidate();await load();$("date-dialog").close(); }
- catch(e){$("date-error").textContent=e.message;}finally{$("apply-date").disabled=false;}
+action("cancel-date", () => $("date-dialog").close());
+action("apply-date", async () => {
+ if (!editorDateChanged && !editorCameraChanged) { $("date-dialog").close(); return; }
+ if (editorDateChanged && (!$("date-input").value || !$("date-input").reportValidity())) { $("date-error").textContent = "Informe uma data válida ou cancele para manter as datas atuais."; return; }
+ const body = {ids: dateFiles().map(f => f.id)};
+ if (editorDateChanged) body.date = $("date-input").value;
+ if (editorCameraChanged) body.camera = $("camera-input").value;
+ $("apply-date").disabled = true;
+ try { await api("update", body); invalidate(); await load(); $("date-dialog").close(); }
+ catch (e) { $("date-error").textContent = e.message; }
+ finally { $("apply-date").disabled = false; }
 });
-$("date-dialog").addEventListener("close",()=>$("edit-date").focus());
+$("date-dialog").addEventListener("close", () => $("edit-date").focus());
 function renderNotifications(){
  const notices=state.notifications||[], unread=notices.filter(n=>!n.read).length;
  $("unread-count").textContent=unread||"";$("notifications").setAttribute("aria-label",`Notificações, ${unread} não lidas`);
@@ -282,8 +287,6 @@ action("notifications",async()=>{state.notifications=await api("notifications");
 action("close-notifications",()=>$("notifications-dialog").close());
 action("read-notifications",async()=>{await api("notifications/read",{});state.notifications=await api("notifications");renderNotifications();});
 $("notifications-dialog").addEventListener("close",()=>$("notifications").focus());
-action("link", () => update({association: "link"}));
-action("unlink", () => update({association: "unlink"}));
 action("plan", async () => {
   invalidate(); const version = planVersion, selectedOptions = structuredClone(options());
   if (!selectedOptions.ids.length) throw Error("Selecione arquivos primeiro.");

@@ -24,12 +24,12 @@
       </details><p id="progress-discards" hidden></p><p id="progress-current"></p><progress id="progress-file" max="1" aria-label="Etapa do arquivo atual" hidden></progress>
     </section>
     <p id="empty-state" role="status" hidden>Sem arquivos pendentes.</p>
-    <div id="selection-bar" class="selection-bar" hidden><label><input id="select-all" type="checkbox">Selecionar todos</label><span id="selection-count" aria-live="polite">Nenhum arquivo selecionado</span><button id="edit-date" disabled>Editar data</button></div>
+    <div id="selection-bar" class="selection-bar" hidden><label><input id="select-all" type="checkbox">Selecionar todos</label><span id="selection-count" aria-live="polite">Nenhum arquivo selecionado</span><button id="edit-date" disabled>Editar</button></div>
     <div id="files"></div>
     <footer id="page-footer" hidden><p class="hint">Após 30 dias na entrada, arquivos reconhecidos são importados com a estrutura padrão. Desconhecidos ficam para revisão.</p></footer>
   </main>
   <dialog id="failures-dialog" aria-labelledby="failures-title"><div class="dialog-heading"><h2 id="failures-title">Falhas da importação</h2><button id="close-failures" autofocus>Fechar</button></div><div id="failures-list" role="status"></div></dialog>
-  <dialog id="date-dialog" aria-labelledby="date-title"><h2 id="date-title">Editar data</h2><p id="date-summary"></p><p>A organização será atualizada agora. Os metadados serão gravados na importação, preservando o horário quando disponível.</p><label class="field">Data<input type="date" id="date-input" required></label><p id="date-error" class="error" role="alert"></p><button id="cancel-date">Cancelar</button><button id="apply-date" class="primary">Aplicar</button></dialog>
+  <dialog id="date-dialog" aria-labelledby="date-title"><h2 id="date-title">Editar arquivos selecionados</h2><p id="date-summary"></p><p>A organização será atualizada agora. A correção da data será gravada nos metadados na importação, preservando o horário quando disponível.</p><label class="field">Data<input type="date" id="date-input"></label><label class="field">Câmera<input id="camera-input" aria-describedby="camera-hint"><small id="camera-hint">Edite para atribuir uma câmera à seleção. Apagar o valor restaura a identificação automática.</small></label><p id="date-error" class="error" role="alert"></p><button id="cancel-date">Cancelar</button><button id="apply-date" class="primary">Aplicar</button></dialog>
   <dialog id="notifications-dialog" aria-labelledby="notifications-title"><div class="dialog-heading"><h2 id="notifications-title">Notificações</h2><button id="close-notifications">Fechar</button></div><button id="read-notifications">Marcar todas como lidas</button><div id="notifications-list"></div></dialog>
   <dialog id="custom-dialog" aria-labelledby="custom-title">
     <div class="dialog-heading"><div><small>ORGANIZE A SELEÇÃO</small><h2 id="custom-title">Importar custom</h2></div><button id="close-custom" aria-label="Fechar importação customizada">Fechar</button></div>
@@ -44,13 +44,6 @@
       <p class="hint">Os tipos ficam em videos, photos, audio e proxy, dentro da câmera quando essa opção estiver marcada. JPEGs ficam em photos; RAWs (ARW e DNG), em photos/raw.</p>
       </div>
       <div id="day-descriptions"></div>
-      <div class="custom-only">
-      <details><summary>Ajustes dos arquivos selecionados</summary>
-        <div class="adjustment"><label>Câmera<input id="camera-input" placeholder="Vazio para identificar automaticamente"></label><button id="camera">Aplicar câmera</button></div>
-        <div class="adjustment"><button id="link">Associar arquivos</button><button id="unlink">Desassociar arquivos</button></div>
-        <label class="field">Subpasta de destino<input id="subfolder" placeholder="Opcional, dentro da raiz de mídia"></label>
-      </details>
-      </div>
       <button id="plan" class="primary">Revisar destinos</button>
     </fieldset>
     <section id="review" hidden><h3>Confira a importação</h3><pre id="destinations"></pre><p id="plan-errors" class="error"></p><button id="back-default" hidden>Voltar</button><button id="confirm" class="primary">Confirmar importação</button></section>
