@@ -256,3 +256,32 @@ func (s *Service) metadataOne(ctx context.Context) {
 		_ = s.save()
 	}
 }
+
+// refresh invalidates derived data, never user choices, deadlines or move journals.
+// Metadata extraction stays in the background; fallback rules apply immediately.
+func (s *Service) refresh() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.scan(); err != nil {
+		return err
+	}
+	for _, f := range s.state.Files {
+		if f.Status == "done" || f.Status == "queued" || f.Status == "moving" {
+			continue
+		}
+		f.Model = ""
+		f.MetadataRead = false
+		f.AssociationCamera = ""
+		if f.Status == "pending" || f.Status == "unstable" || f.Status == "error" {
+			f.Error = ""
+			if f.Status == "error" {
+				f.Status = "unstable"
+				if o := s.observations[f.Path]; o.Count >= s.checks && o.Size > 0 {
+					f.Status = "pending"
+				}
+			}
+		}
+	}
+	s.identify()
+	return s.save()
+}

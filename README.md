@@ -114,3 +114,9 @@ Temporários `.takesort-<id>` representam cópias ainda não finalizadas. Uma no
 tentativa no mesmo destino reaproveita o temporário somente após verificar seu
 SHA-256. Temporários divergentes e destinos incompletos são preservados para revisão;
 a origem nunca é excluída quando a verificação falha.
+
+O botão **Atualizar** reexamina a entrada, invalida a identificação derivada e o
+cache de previews e permite revisar novamente falhas anteriores. Os metadados
+são relidos em segundo plano. Datas corrigidas, câmeras manuais, associações,
+nomes dos dias, prazo de 30 dias e registros de movimentação são preservados;
+importações em andamento e arquivos já concluídos não são reiniciados.

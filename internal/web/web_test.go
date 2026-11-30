@@ -415,3 +415,70 @@ func TestRecoverVerifiedTemporary(t *testing.T) {
 		t.Fatal("temporary not removed")
 	}
 }
+
+func TestRefreshRebuildsDerivedState(t *testing.T) {
+	s := service(t)
+	f := add(t, s, "CAM_20260825110015_0004_D.LRF")
+	first := f.FirstSeen
+	f.Camera = ""
+	f.CameraSource = ""
+	f.Model = "Obsolete metadata"
+	f.MetadataRead = true
+	f.AssociationCamera = "Obsolete association"
+	f.Status = "error"
+	f.Error = "old link failure"
+	f.Destination = "old/proxy.mp4"
+	f.Digest = "journal hash"
+	manual := add(t, s, "manual.JPG")
+	manual.Manual = "Personal camera"
+	manual.Date = "2026-01-01"
+	manual.Association = "my-group"
+	moving := add(t, s, "moving.mp4")
+	moving.Status = "moving"
+	moving.Model = "Moving camera"
+	moving.Error = "keep journal"
+	moving.Destination = "active.mp4"
+	done := add(t, s, "done.mp4")
+	done.Status = "done"
+	done.Model = "Archived camera"
+	s.state.Options = Options{Layout: "type/camera", Descriptions: map[string]string{"2026-01-01": "trip"}}
+	cache := filepath.Join(s.data, "previews")
+	if e := os.MkdirAll(cache, 0750); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(filepath.Join(cache, "old.jpg"), []byte("old preview"), 0640); e != nil {
+		t.Fatal(e)
+	}
+	request := httptest.NewRequest("POST", "http://example/api/refresh", strings.NewReader("{}"))
+	request.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, request)
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if f.Camera != "DJI 360" || f.Error != "" || f.Status != "pending" || f.MetadataRead || f.Model != "" || !f.FirstSeen.Equal(first) {
+		t.Fatal(f)
+	}
+	if f.Destination != "old/proxy.mp4" || f.Digest != "journal hash" {
+		t.Fatal("move journal discarded")
+	}
+	if manual.Manual != "Personal camera" || manual.Date != "2026-01-01" || manual.Association != "my-group" || s.state.Options.Descriptions["2026-01-01"] != "trip" {
+		t.Fatal("user edits lost")
+	}
+	if moving.Status != "moving" || moving.Model != "Moving camera" || moving.Error != "keep journal" || moving.Destination != "active.mp4" {
+		t.Fatal("active job changed")
+	}
+	if done.Model != "Archived camera" || done.Status != "done" {
+		t.Fatal("completed file changed")
+	}
+	if _, e := os.Stat(filepath.Join(cache, "old.jpg")); !os.IsNotExist(e) {
+		t.Fatal("preview cache retained")
+	}
+	reopened, e := Open(s.input, s.media, s.data, time.Second, 1)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if reopened.state.Files[f.ID].Camera != "DJI 360" {
+		t.Fatal("refresh was not persisted")
+	}
+}

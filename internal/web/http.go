@@ -43,6 +43,30 @@ func (s *Service) Handler() http.Handler {
 	static, _ := fs.Sub(assets, "assets")
 	mux.Handle("/", http.FileServer(http.FS(static)))
 	mux.HandleFunc("GET /api/files", func(w http.ResponseWriter, r *http.Request) { s.mu.Lock(); defer s.mu.Unlock(); jsonReply(w, s.state) })
+	mux.HandleFunc("POST /api/refresh", func(w http.ResponseWriter, r *http.Request) {
+		if err := s.refresh(); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		previewMu.Lock()
+		entries, err := os.ReadDir(filepath.Join(s.data, "previews"))
+		if err == nil {
+			for _, entry := range entries {
+				if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".jpg") {
+					err = os.Remove(filepath.Join(s.data, "previews", entry.Name()))
+					if err != nil {
+						break
+					}
+				}
+			}
+		}
+		previewMu.Unlock()
+		if err != nil && !os.IsNotExist(err) {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		jsonReply(w, map[string]bool{"ok": true})
+	})
 	mux.HandleFunc("POST /api/update", func(w http.ResponseWriter, r *http.Request) {
 		var q struct {
 			IDs         []string `json:"ids"`
