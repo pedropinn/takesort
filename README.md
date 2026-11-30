@@ -146,8 +146,8 @@ mostra **Conferindo metadados**, um círculo de progresso e o contador de conclu
 sobre o total daquele dia, atualizados pelo SSE existente. Ao abrir a página,
 o navegador carrega também todas as miniaturas, com duas requisições simultâneas,
 sem depender da expansão dos dias. Cada dia mantém contadores separados de
-**Metadados X/Total** e **Imagens X/Total** até ambos terminarem; então os status
-desaparecem. Avisos de falhas permanecem visíveis. Datas corrigidas redistribuem os totais entre os dias.
+**Metadados X/Total** e **Imagens X/Total**; cada contador desaparece assim que
+sua própria etapa termina, sem esperar a outra. Avisos de falhas permanecem visíveis. Datas corrigidas redistribuem os totais entre os dias.
 Erros técnicos são repetidos uma vez após
 2 segundos; depois o resultado fica indisponível com diagnóstico tipado. Ausência
 de uma tag numa leitura válida não causa repetição. O estado e as tentativas

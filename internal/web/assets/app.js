@@ -219,7 +219,10 @@ function renderDayMetadata(days) {
       if (imageFailed) node.append(el("span", `⚠ Imagens: ${imageFailed} indisponíveis`));
       continue;
     }
+    if (summary.failed) node.append(el("span", `⚠ Metadados: ${summary.failed} falhas`));
+    if (imageFailed) node.append(el("span", `⚠ Imagens: ${imageFailed} indisponíveis`));
     for (const [label, done, total] of [["Metadados", summary.done, summary.total], ["Imagens", imageDone, images.length]]) {
+      if (done >= total) continue;
       const counter = el("span", undefined, "day-counter");
       if (done < total) {
         const circle = el("span", undefined, "metadata-circle");
