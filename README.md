@@ -116,10 +116,14 @@ Outros modelos obtidos por metadados e câmeras atribuídas manualmente mantêm
 sua prioridade. As identificações pendentes, inclusive associações em cache,
 são recalculadas ao iniciar e ao Atualizar; arquivos já importados não são alterados.
 
-Temporários `.takesort-<id>` representam cópias ainda não finalizadas. Uma nova
-tentativa no mesmo destino reaproveita o temporário somente após verificar seu
-SHA-256. Temporários divergentes e destinos incompletos são preservados para revisão;
-a origem nunca é excluída quando a verificação falha.
+Temporários `.takesort-<id>` representam cópias ainda não finalizadas. Falhas e
+cancelamentos desfazem os arquivos criados pela tentativa, após validar o original.
+A identidade dos arquivos é registrada no estado para recuperação após reiniciar.
+Destinos preexistentes nunca são removidos. Se a limpeza falhar ou a identidade
+divergir, o erro informa o caminho preservado para revisão. A tentativa fica com
+erro, sem repetição automática. Se a origem já tiver sido removida, o destino
+verificado é preservado e a importação é concluída. Registros antigos sem esse
+jornal exigem verificação antes de limpar resíduos.
 
 O botão **Atualizar** reexamina a entrada, invalida a identificação derivada e o
 cache de previews e permite revisar novamente falhas anteriores. Os metadados

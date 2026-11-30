@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +22,9 @@ func (s *Service) hardlink(src, dst string) error {
 	return os.Link(src, dst)
 }
 func copyExclusive(src, dst string, modifiedFile *File) (err error) {
+	return copyExclusiveContext(context.Background(), src, dst, modifiedFile, nil)
+}
+func copyExclusiveContext(ctx context.Context, src, dst string, modifiedFile *File, created func() error) (err error) {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
@@ -39,11 +43,16 @@ func copyExclusive(src, dst string, modifiedFile *File) (err error) {
 		_ = out.Close()
 		if err != nil {
 			if st, e := os.Lstat(dst); e == nil && os.SameFile(identity, st) {
-				_ = os.Remove(dst)
+				err = errors.Join(err, os.Remove(dst))
 			}
 		}
 	}()
-	if _, err = io.Copy(out, in); err != nil {
+	if created != nil {
+		if err = created(); err != nil {
+			return err
+		}
+	}
+	if _, err = io.Copy(out, contextReader{ctx, in}); err != nil {
 		return err
 	}
 	if err = out.Sync(); err != nil {
@@ -52,7 +61,7 @@ func copyExclusive(src, dst string, modifiedFile *File) (err error) {
 	if err = out.Close(); err != nil {
 		return err
 	}
-	sum, err := digest(dst)
+	sum, err := digestContext(ctx, dst)
 	if err != nil {
 		return err
 	}
@@ -67,9 +76,19 @@ func copyExclusive(src, dst string, modifiedFile *File) (err error) {
 func (s *Service) publish(src, dst string, f *File) error {
 	err := s.hardlink(src, dst)
 	if err == nil {
-		return nil
+		return s.own(f, dst)
 	}
 	if !unsupportedLink(err) {
+		return err
+	}
+	rename := renameNoReplace
+	if s.renameNoReplace != nil {
+		rename = s.renameNoReplace
+	}
+	if err = rename(src, dst); err == nil {
+		return s.own(f, dst)
+	}
+	if !unsupportedLink(err) && !errors.Is(err, syscall.EINVAL) {
 		return err
 	}
 	temp := filepath.Join(filepath.Dir(dst), ".takesort-"+f.ID)
@@ -85,7 +104,7 @@ func (s *Service) publish(src, dst string, f *File) error {
 			return fmt.Errorf("temporário divergente preservado para revisão: %s", temp)
 		}
 	} else if os.IsNotExist(e) {
-		if e = copyExclusive(src, temp, f); e != nil {
+		if e = copyExclusiveContext(s.moveContext(), src, temp, f, func() error { return s.own(f, temp) }); e != nil {
 			return e
 		}
 	} else {
@@ -95,20 +114,20 @@ func (s *Service) publish(src, dst string, f *File) error {
 		if !unsupportedLink(err) {
 			return err
 		}
-		rename := renameNoReplace
-		if s.renameNoReplace != nil {
-			rename = s.renameNoReplace
-		}
+
 		if err = rename(temp, dst); err != nil {
 			if !unsupportedLink(err) && !errors.Is(err, syscall.EINVAL) {
 				return err
 			}
 			// The exclusive fallback may expose an incomplete destination after a crash.
 			// Recovery verifies its digest and never removes the source on mismatch.
-			if err = copyExclusive(temp, dst, f); err != nil {
+			if err = copyExclusiveContext(s.moveContext(), temp, dst, f, func() error { return s.own(f, dst) }); err != nil {
 				return err
 			}
 		}
+	}
+	if err = s.own(f, dst); err != nil {
+		return err
 	}
 	if err = syncDir(filepath.Dir(dst)); err != nil {
 		return err

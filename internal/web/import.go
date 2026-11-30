@@ -142,13 +142,16 @@ func (s *Service) plan(o Options) ([]PlanItem, error) {
 	return result, nil
 }
 func digest(path string) (string, error) {
+	return digestContext(context.Background(), path)
+}
+func digestContext(ctx context.Context, path string) (string, error) {
 	f, e := os.Open(path)
 	if e != nil {
 		return "", e
 	}
 	defer func() { _ = f.Close() }()
 	h := sha256.New()
-	if _, e = io.Copy(h, f); e != nil {
+	if _, e = io.Copy(h, contextReader{ctx, f}); e != nil {
 		return "", e
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
@@ -164,7 +167,27 @@ func syncDir(path string) error {
 
 // execute persists intent before creating a destination. Recovery only removes a
 // source after both source and destination match the journaled content digest.
-func (s *Service) execute(f *File) error {
+func (s *Service) execute(f *File) (result error) {
+	defer func() {
+		if result != nil && f.Attempt != nil {
+			// Once the source is gone, a verified destination is the surviving
+			// original. Finalize it instead of attempting destructive rollback.
+			src, srcErr := safePath(s.input, f.Path)
+			dst, dstErr := safePath(s.media, f.Destination)
+			if srcErr == nil && dstErr == nil {
+				if _, err := os.Stat(src); os.IsNotExist(err) {
+					if sum, err := digest(dst); err == nil && sum == f.Digest {
+						f.Status, f.Error, f.Attempt = "done", "", nil
+						result = s.persist(f)
+						return
+					}
+				}
+			}
+			result = errors.Join(result, s.rollback(f))
+			result = errors.Join(result, s.persist(f))
+		}
+	}()
+
 	src, e := safePath(s.input, f.Path)
 	if e != nil {
 		return e
@@ -173,6 +196,7 @@ func (s *Service) execute(f *File) error {
 	if os.IsNotExist(e) && f.Status == "moving" {
 		if f.Destination == "DELETE" {
 			f.Status = "done"
+			f.Attempt = nil
 			return s.persist(f)
 		}
 		dst, de := safePath(s.media, f.Destination)
@@ -182,6 +206,7 @@ func (s *Service) execute(f *File) error {
 		d, de := digest(dst)
 		if de == nil && d == f.Digest {
 			f.Status = "done"
+			f.Attempt = nil
 			return s.persist(f)
 		}
 		return errors.New("origem ausente; recuperação requer revisão")
@@ -194,6 +219,7 @@ func (s *Service) execute(f *File) error {
 	}
 	if f.Destination == "DELETE" {
 		f.Status = "moving"
+		f.Attempt = &MoveAttempt{Files: map[string]string{}}
 		if e = s.persist(f); e != nil {
 			return e
 		}
@@ -201,21 +227,29 @@ func (s *Service) execute(f *File) error {
 			return e
 		}
 		f.Status = "done"
+		f.Attempt = nil
 		return s.persist(f)
 	}
 	dst, e := safePath(s.media, f.Destination)
 	if e != nil {
 		return e
 	}
+	if f.Attempt != nil {
+		return errors.New("importação interrompida; tentativa cancelada")
+	}
+	if err := s.moveContext().Err(); err != nil {
+		return err
+	}
 	if f.Status != "moving" {
 		if _, e = os.Lstat(dst); !os.IsNotExist(e) {
 			return errors.New("destino já existe")
 		}
-		f.Digest, e = digest(src)
+		f.Digest, e = digestContext(s.moveContext(), src)
 		if e != nil {
 			return e
 		}
 		f.Status = "moving"
+		f.Attempt = &MoveAttempt{Files: map[string]string{}}
 		if e = s.persist(f); e != nil {
 			return e
 		}
@@ -238,11 +272,21 @@ func (s *Service) execute(f *File) error {
 	} else if e != nil {
 		return e
 	}
-	a, e := digest(src)
+	if _, err := os.Stat(src); os.IsNotExist(err) {
+		sum, err := digest(dst)
+		if err != nil || sum != f.Digest {
+			return errors.New("movimentação requer revisão; destino preservado")
+		}
+		f.Status = "done"
+		f.Error = ""
+		f.Attempt = nil
+		return s.persist(f)
+	}
+	a, e := digestContext(s.moveContext(), src)
 	if e != nil {
 		return e
 	}
-	b, e := digest(dst)
+	b, e := digestContext(s.moveContext(), dst)
 	if e != nil {
 		return e
 	}
@@ -255,6 +299,9 @@ func (s *Service) execute(f *File) error {
 			return err
 		}
 	}
+	if e = s.moveContext().Err(); e != nil {
+		return e
+	}
 	if e = os.Remove(src); e != nil {
 		return e
 	}
@@ -263,34 +310,50 @@ func (s *Service) execute(f *File) error {
 	}
 	f.Status = "done"
 	f.Error = ""
+	f.Attempt = nil
 	return s.persist(f)
 }
 func (s *Service) persist(f *File) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	copy := *f
+	if f.Attempt != nil {
+		copy.Attempt = &MoveAttempt{Files: map[string]string{}}
+		for path, identity := range f.Attempt.Files {
+			copy.Attempt.Files[path] = identity
+		}
+	}
 	s.state.Files[f.ID] = &copy
 	return s.save()
 }
 
 func (s *Service) work() error {
 	// The mutex also serializes manual confirmation against deadline processing.
+	var next *File
 	for _, f := range s.state.Files {
-		if f.Status == "moving" || f.Status == "queued" {
-			copy := *f
-			s.mu.Unlock()
-			err := s.execute(&copy)
-			s.mu.Lock()
-			if e := err; e != nil {
-				f = s.state.Files[copy.ID]
-				f.Status = "error"
-				f.Error = e.Error()
-				if e = s.save(); e != nil {
-					return e
-				}
-			}
-			return nil
+		if f.Status == "moving" {
+			next = f
+			break
 		}
+		if f.Status == "queued" && next == nil {
+			next = f
+		}
+	}
+	if next != nil {
+		f := next
+		copy := *f
+		s.mu.Unlock()
+		err := s.execute(&copy)
+		s.mu.Lock()
+		if e := err; e != nil {
+			f = s.state.Files[copy.ID]
+			f.Status = "error"
+			f.Error = e.Error()
+			if e = s.save(); e != nil {
+				return e
+			}
+		}
+		return nil
 	}
 	ids := []string{}
 	for _, f := range s.state.Files {
@@ -321,9 +384,13 @@ func (s *Service) work() error {
 	return s.save()
 }
 func (s *Service) Run(ctx context.Context) {
+	s.ctx = ctx
 	ticker := time.NewTicker(s.interval)
 	defer ticker.Stop()
 	for {
+		if ctx.Err() != nil {
+			return
+		}
 		s.mu.Lock()
 		e := s.scan()
 		if e == nil {

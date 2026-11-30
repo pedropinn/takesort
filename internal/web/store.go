@@ -3,6 +3,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -17,27 +18,28 @@ import (
 )
 
 type File struct {
-	AssociationCamera string    `json:"associationCamera"`
-	ID                string    `json:"id"`
-	Path              string    `json:"path"`
-	Size              int64     `json:"size"`
-	Modified          time.Time `json:"modified"`
-	FirstSeen         time.Time `json:"firstSeen"`
-	Date              string    `json:"date"`
-	DateSource        string    `json:"dateSource"`
-	Kind              string    `json:"kind"`
-	Model             string    `json:"model"`
-	Manual            string    `json:"manual"`
-	Camera            string    `json:"camera"`
-	CameraSource      string    `json:"cameraSource"`
-	Association       string    `json:"association"`
-	Detached          bool      `json:"detached"`
-	MetadataRead      bool      `json:"metadataRead"`
-	Conflict          bool      `json:"conflict"`
-	Status            string    `json:"status"`
-	Error             string    `json:"error"`
-	Destination       string    `json:"destination"`
-	Digest            string    `json:"digest,omitempty"`
+	Attempt           *MoveAttempt `json:"moveAttempt,omitempty"`
+	AssociationCamera string       `json:"associationCamera"`
+	ID                string       `json:"id"`
+	Path              string       `json:"path"`
+	Size              int64        `json:"size"`
+	Modified          time.Time    `json:"modified"`
+	FirstSeen         time.Time    `json:"firstSeen"`
+	Date              string       `json:"date"`
+	DateSource        string       `json:"dateSource"`
+	Kind              string       `json:"kind"`
+	Model             string       `json:"model"`
+	Manual            string       `json:"manual"`
+	Camera            string       `json:"camera"`
+	CameraSource      string       `json:"cameraSource"`
+	Association       string       `json:"association"`
+	Detached          bool         `json:"detached"`
+	MetadataRead      bool         `json:"metadataRead"`
+	Conflict          bool         `json:"conflict"`
+	Status            string       `json:"status"`
+	Error             string       `json:"error"`
+	Destination       string       `json:"destination"`
+	Digest            string       `json:"digest,omitempty"`
 }
 type CustomOptions struct {
 	MergeDays       bool   `json:"mergeDays"`
@@ -64,6 +66,7 @@ type observation struct {
 	Count    int
 }
 type Service struct {
+	ctx                context.Context
 	link               func(string, string) error
 	renameNoReplace    func(string, string) error
 	lastState          []byte
