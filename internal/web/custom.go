@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/pinn/takesort/internal/classifier"
 )
 
 func (s *Service) customFirstDay(o Options) (time.Time, error) {
@@ -72,5 +74,9 @@ func customDest(o Options, f *File, date, first time.Time) (string, error) {
 		}
 		dir = filepath.Join(dir, camera)
 	}
-	return filepath.Join(dir, f.Kind), nil
+	dir = filepath.Join(dir, f.Kind)
+	if classifier.Classify(f.Path) == classifier.PhotoRAW {
+		dir = filepath.Join(dir, "raw")
+	}
+	return dir, nil
 }

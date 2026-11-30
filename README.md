@@ -141,8 +141,11 @@ Selecione os arquivos, grupos ou dias pelos checkboxes da página e abra
 - Separar por câmera, antes das pastas de tipo.
 
 As três opções começam desmarcadas. A importação customizada sempre separa os
-formatos em `videos`, `photos`, `audio` e `proxy`; JPEG e RAW ficam em `photos`.
-Exemplo com todas as opções: `2026/2026-05-31 xpto/05-31/DJI 360/photos/`.
+formatos em `videos`, `photos`, `audio` e `proxy`; JPEGs ficam diretamente em
+`photos` e RAWs (`.ARW` e `.DNG`) em `photos/raw`.
+Exemplo com todas as opções: `2026/2026-05-31 xpto/05-31/DJI 360/photos/raw/`.
+Essa separação vale para novas importações custom; arquivos já importados e
+destinos já confirmados na fila são preservados.
 Sem juntar dias, cada dia pode receber sua própria descrição. Datas de anos
 diferentes que produziriam a mesma subpasta MM-DD exigem importações separadas.
 

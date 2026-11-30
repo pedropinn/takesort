@@ -1,7 +1,11 @@
 package web
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -47,7 +51,11 @@ func TestCustomCombinations(t *testing.T) {
 						if camera {
 							parts = append(parts, f.Camera)
 						}
-						parts = append(parts, "photos", f.Path)
+						parts = append(parts, "photos")
+						if f == b {
+							parts = append(parts, "raw")
+						}
+						parts = append(parts, f.Path)
 						if want := filepath.Join(parts...); p[i].Destination != want {
 							t.Fatalf("got %s want %s", p[i].Destination, want)
 						}
@@ -57,9 +65,69 @@ func TestCustomCombinations(t *testing.T) {
 		}
 	}
 }
+
+func TestCustomPhotoImportUsesReviewedDestinations(t *testing.T) {
+	s := service(t)
+	cases := []struct{ name, destination string }{
+		{"photo.JPG", "2026/2026-05-31/photos/photo.JPG"},
+		{"sony.aRw", "2026/2026-05-31/photos/raw/sony.aRw"},
+		{"photo.DNG", "2026/2026-05-31/photos/raw/photo.DNG"},
+	}
+	o := Options{Custom: &CustomOptions{}, Expected: map[string]string{}}
+	for _, c := range cases {
+		f := add(t, s, c.name)
+		f.Date, f.DateSource = "2026-05-31", dateManual
+		o.IDs = append(o.IDs, f.ID)
+		o.Expected[f.ID] = c.destination
+	}
+	request := func(path string) *httptest.ResponseRecorder {
+		t.Helper()
+		body, err := json.Marshal(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("POST", path, bytes.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != 200 {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+		return w
+	}
+	var preview []PlanItem
+	if err := json.Unmarshal(request("/api/plan").Body.Bytes(), &preview); err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range cases {
+		if preview[i].Destination != c.destination {
+			t.Fatalf("preview: %+v", preview[i])
+		}
+	}
+	request("/api/import")
+	for range cases {
+		runWork(t, s)
+	}
+	for i, c := range cases {
+		if f := s.state.Files[o.IDs[i]]; f.Status != "done" || f.Destination != c.destination {
+			t.Fatalf("import: %+v", f)
+		}
+		content, err := os.ReadFile(filepath.Join(s.media, c.destination))
+		if err != nil || string(content) != "original media content" {
+			t.Fatalf("%s: %q %v", c.destination, content, err)
+		}
+		if _, err := os.Stat(filepath.Join(s.input, c.name)); !os.IsNotExist(err) {
+			t.Fatalf("source not removed: %s: %v", c.name, err)
+		}
+	}
+}
 func TestCustomMediaTypesAndDefault(t *testing.T) {
 	s := service(t)
-	for _, name := range []string{"A.mp4", "B.JPG", "C.ARW", "D.WAV", "E.LRF"} {
+	for _, tt := range []struct{ name, directory string }{
+		{"A.mp4", "videos"}, {"B.JPG", "photos"}, {"C.ARW", "photos/raw"},
+		{"D.WAV", "audio"}, {"E.LRF", "proxy"}, {"F.dNg", "photos/raw"}, {"G.arw", "photos/raw"},
+	} {
+		name := tt.name
 		f := add(t, s, name)
 		f.Date = "2026-05-31"
 		f.DateSource = dateManual
@@ -71,7 +139,7 @@ func TestCustomMediaTypesAndDefault(t *testing.T) {
 		if f.Kind == "proxy" {
 			destName = "E.mp4"
 		}
-		want := filepath.Join("2026", "2026-05-31", f.Kind, destName)
+		want := filepath.Join("2026", "2026-05-31", tt.directory, destName)
 		if p[0].Destination != want {
 			t.Fatal(p[0])
 		}
