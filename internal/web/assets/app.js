@@ -1,7 +1,7 @@
 const statuses = {pending: "Aguardando revisão", unstable: "Aguardando cópia", queued: "Na fila", moving: "Importando", error: "Requer revisão", missing: "Origem ausente"};
 const $ = id => document.getElementById(id);
 let state = {files: {}, options: {}}, selected = new Set(), descriptions = {}, mergedDescription = "", planned = null, loadVersion = 0, planVersion = 0;
-let selectionBoxes = [];
+let selectionBoxes = [], importMode = "custom", defaultDescriptions = {};
 const dialog = $("custom-dialog");
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -15,7 +15,7 @@ async function api(path, body) {
   return response.json();
 }
 function report(error) { (dialog.open ? $("custom-notice") : $("notice")).textContent = error.message || error; }
-function invalidate() { ++planVersion; planned = null; $("review").hidden = true; }
+function invalidate() { ++planVersion; planned = null; $("review").hidden = true; $("custom-controls").hidden = false; }
 function eligible(file) { return ["pending", "error"].includes(file.status); }
 function chosenFiles() { return Object.values(state.files).filter(f => selected.has(f.id) && eligible(f)); }
 function chosenDays() { return [...new Set(chosenFiles().map(f => f.date))].sort(); }
@@ -40,6 +40,7 @@ function selectionBox(files, existing) {
   return box;
 }
 function options() {
+  if (importMode === "default") return {ids: chosenFiles().map(f => f.id), layout: "default", descriptions: defaultDescriptions};
   return {
     ids: chosenFiles().map(f => f.id), descriptions, subfolder: $("subfolder").value,
     custom: {mergeDays: $("merge-days").checked, exactDays: $("exact-days").checked, separateCameras: $("separate-cameras").checked, description: mergedDescription}
@@ -51,7 +52,8 @@ async function load(initial = false) {
   state = latest;
   selected = new Set([...selected].filter(id => state.files[id] && eligible(state.files[id])));
   if (initial) {
-    descriptions = state.options.descriptions || {};
+    if (!state.options.custom && state.options.layout === "default") defaultDescriptions = state.options.descriptions || {};
+    else descriptions = state.options.descriptions || {};
     // New imports start with the three optional divisions unchecked.
     $("subfolder").value = state.options.subfolder || "";
   }
@@ -94,20 +96,22 @@ function render() {
 }
 function renderDescriptions() {
   const root = $("day-descriptions"); root.replaceChildren();
-  const days = chosenDays(), merge = $("merge-days").checked;
+  const days = chosenDays(), merge = importMode === "custom" && $("merge-days").checked;
+  const draft = importMode === "default" ? defaultDescriptions : descriptions;
   for (const day of merge ? days.slice(0, 1) : days) {
     const label = el("label", merge ? "Descrição da pasta principal (opcional)" : `Descrição de ${day} (opcional)`, "field");
     const input = el("input"); input.placeholder = "Ex.: trilha guararema";
-    input.value = merge ? mergedDescription : descriptions[day] || "";
+    input.value = merge ? mergedDescription : draft[day] || "";
     const example = el("small");
     function preview() { example.textContent = `Pasta: ${day}${input.value.trim() ? " " + input.value.trim() : ""}`; }
-    input.oninput = () => { if (merge) mergedDescription = input.value; else descriptions[day] = input.value; preview(); invalidate(); };
+    input.oninput = () => { if (merge) mergedDescription = input.value; else draft[day] = input.value; preview(); invalidate(); };
     preview(); label.append(input, example); root.append(label);
   }
 }
 function modalSummary() {
   const files = chosenFiles(), days = chosenDays();
   $("custom-summary").textContent = files.length ? `${files.length} arquivos · ${days.length} dia${days.length === 1 ? "" : "s"} · ${(files.reduce((sum, f) => sum + f.size, 0) / 1048576).toFixed(1)} MB\n${days.join(", ")}` : "Selecione arquivos ou dias na página para configurar a importação.";
+  $("custom-summary").hidden = importMode === "default" && files.length > 0;
   $("custom-controls").disabled = !files.length;
   renderDescriptions();
 }
@@ -137,7 +141,22 @@ async function update(body) {
   await api("update", {ids, ...body}); invalidate(); await load(); modalSummary(); report("Ajustes aplicados à seleção.");
 }
 function action(id, fn) { $(id).onclick = () => Promise.resolve().then(fn).catch(report); }
-action("open-custom", async () => { invalidate(); $("custom-notice").textContent = ""; modalSummary(); dialog.showModal(); });
+function openImport(mode) {
+  importMode = mode;
+  invalidate();
+  $("custom-title").textContent = mode === "default" ? "Importar default" : "Importar custom";
+  $("close-custom").setAttribute("aria-label", `Fechar importação ${mode === "default" ? "default" : "customizada"}`);
+  $("custom-notice").textContent = "";
+  for (const section of document.querySelectorAll(".custom-only")) section.hidden = mode === "default";
+  $("organization-legend").hidden = mode === "default";
+  $("back-default").hidden = mode !== "default";
+  $("plan").textContent = mode === "default" ? "Avançar" : "Revisar destinos";
+  modalSummary();
+  dialog.showModal();
+}
+action("open-default", () => openImport("default"));
+action("open-custom", () => openImport("custom"));
+action("back-default", () => { invalidate(); $("custom-notice").textContent = ""; document.querySelector("#day-descriptions input")?.focus(); });
 action("close-custom", () => dialog.close());
 dialog.addEventListener("keydown", event => {
   if (event.key !== "Tab") return;
@@ -151,7 +170,7 @@ dialog.addEventListener("keydown", event => {
     event.preventDefault(); first.focus();
   }
 });
-dialog.addEventListener("close", () => { invalidate(); $("open-custom").focus(); });
+dialog.addEventListener("close", () => { invalidate(); $(importMode === "default" ? "open-default" : "open-custom").focus(); });
 $("merge-days").onchange = () => {
   $("exact-days").disabled = !$("merge-days").checked;
   if (!$("merge-days").checked) $("exact-days").checked = false;
@@ -176,6 +195,7 @@ action("plan", async () => {
     $("plan-errors").textContent = items.filter(p => p.error).map(p => `${p.source}: ${p.error}`).join("\n");
     $("confirm").disabled = items.some(p => p.error);
     planned = {...selectedOptions, expected: Object.fromEntries(items.map(p => [p.id, p.action === "delete" ? "DELETE" : p.destination]))};
+    $("custom-controls").hidden = importMode === "default";
     $("review").hidden = false; $("custom-notice").textContent = "Confira a árvore de destinos antes de confirmar.";
     $("review").scrollIntoView({behavior: "smooth", block: "nearest"});
   } finally { $("plan").disabled = false; }

@@ -9,7 +9,7 @@
 </head>
 <body>
   <nav class="navbar" aria-label="Navegação principal">
-    <a class="brand" href="/">TAKESORT</a>
+    <div class="navbar-left"><a class="brand" href="/">TAKESORT</a><button id="open-default">Importar default</button></div>
     <button id="open-custom" class="primary">Importar custom</button>
   </nav>
   <header><div><h1>Suas memórias, organizadas.</h1><p>Selecione os arquivos ou dias que deseja importar.</p></div></header>
@@ -24,21 +24,25 @@
     <p id="custom-summary"></p>
     <p id="custom-notice" role="status"></p>
     <fieldset id="custom-controls">
-      <legend>Organização das pastas</legend>
+      <legend id="organization-legend">Organização das pastas</legend>
+      <div class="custom-only">
       <label class="check-option"><input type="checkbox" id="merge-days"><span>Juntar dias na mesma pasta<small>O primeiro dia em ordem cronológica dá nome à pasta principal.</small></span></label>
       <label class="check-option nested"><input type="checkbox" id="exact-days" disabled><span>Subpastas com dias exatos<small>Cria uma pasta MM-DD para cada dia dentro da pasta principal.</small></span></label>
       <label class="check-option"><input type="checkbox" id="separate-cameras"><span>Separar por câmera</span></label>
       <p class="hint">Os tipos ficam em videos, photos, audio e proxy, dentro da câmera quando essa opção estiver marcada.</p>
+      </div>
       <div id="day-descriptions"></div>
+      <div class="custom-only">
       <details><summary>Ajustes dos arquivos selecionados</summary>
         <div class="adjustment"><label>Câmera<input id="camera-input" placeholder="Vazio para identificar automaticamente"></label><button id="camera">Aplicar câmera</button></div>
         <div class="adjustment"><label>Data<input type="date" id="date-input"></label><button id="date">Aplicar data</button></div>
         <div class="adjustment"><button id="link">Associar arquivos</button><button id="unlink">Desassociar arquivos</button></div>
         <label class="field">Subpasta de destino<input id="subfolder" placeholder="Opcional, dentro da raiz de mídia"></label>
       </details>
+      </div>
       <button id="plan" class="primary">Revisar destinos</button>
     </fieldset>
-    <section id="review" hidden><h3>Confira a importação</h3><pre id="destinations"></pre><p id="plan-errors" class="error"></p><button id="confirm" class="primary">Confirmar importação</button></section>
+    <section id="review" hidden><h3>Confira a importação</h3><pre id="destinations"></pre><p id="plan-errors" class="error"></p><button id="back-default" hidden>Voltar</button><button id="confirm" class="primary">Confirmar importação</button></section>
   </dialog>
 </body>
 </html>

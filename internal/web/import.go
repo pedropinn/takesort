@@ -89,7 +89,12 @@ func (s *Service) plan(o Options) ([]PlanItem, error) {
 			} else if o.Layout == "default" || o.Layout == "" {
 				dir = mover.BuildDestPath(s.media, t, classifier.Classify(f.Path))
 				r, _ := filepath.Rel(s.media, dir)
-				dir = filepath.Join(o.Subfolder, r)
+				// Apply the suffix only to the day component; keep automatic type folders.
+				parts := strings.Split(r, string(filepath.Separator))
+				if suffix := strings.TrimSpace(o.Descriptions[date]); suffix != "" {
+					parts[1] += " " + suffix
+				}
+				dir = filepath.Join(append([]string{o.Subfolder}, parts...)...)
 			} else {
 				day := date
 				if suffix := strings.TrimSpace(o.Descriptions[date]); suffix != "" {

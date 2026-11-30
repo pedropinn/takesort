@@ -141,3 +141,16 @@ exige revisar novamente. Fechar o modal ou pressionar Escape mantém a seleção
 Câmera, data, associação e subpasta de destino ficam em **Ajustes dos arquivos
 selecionados**. O botão **Atualizar arquivos** fica no rodapé da página.
 O modo automático e o vencimento de 30 dias continuam usando as regras originais.
+
+## Importar default
+
+O botão **Importar default**, à esquerda da navbar, usa a seleção da página e
+abre somente as descrições opcionais dos dias. Cada campo mostra a prévia da
+pasta: `2026-11-17` ou `2026-11-17 trilha guararema`. **Avançar** abre a revisão;
+**Voltar** permite corrigir os textos antes de confirmar.
+
+Esse fluxo mantém a estrutura do automático: vídeos diretamente na pasta do
+dia, JPEG em `photos/jpeg`, RAW em `photos/raw`, áudios em `audio` e proxies em
+`proxy`. Cada dia permanece separado. As opções e descrições do modal custom
+não alteram o rascunho default. Selecionar parte de um dia importa somente os
+arquivos selecionados. O vencimento automático continua sem descrições.
