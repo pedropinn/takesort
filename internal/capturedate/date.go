@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/pinn/takesort/internal/importerr"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -58,11 +59,14 @@ func Read(ctx context.Context, path string) (time.Time, string, error) {
 	defer cancel()
 	b, e := exec.CommandContext(ctx, "exiftool", "-j", "-G1", "-s", "-api", "QuickTimeUTC=1", "-DateTimeOriginal", "-CreateDate", "-CreationDate", "-OffsetTimeOriginal", "-FileType", path).Output()
 	if e != nil {
-		return time.Time{}, "", e
+		if ctx.Err() != nil {
+			e = ctx.Err()
+		}
+		return time.Time{}, "", importerr.Wrap(importerr.MetadataRead, e)
 	}
 	var rows []map[string]any
 	if e = json.Unmarshal(b, &rows); e != nil || len(rows) == 0 {
-		return time.Time{}, "", fmt.Errorf("metadados inválidos")
+		return time.Time{}, "", importerr.New(importerr.MetadataInvalid, "metadados inválidos")
 	}
 	row := rows[0]
 	typ, _ := row["File:FileType"].(string)
@@ -106,7 +110,7 @@ func Manual(day string, previous time.Time, path string) time.Time {
 func Write(ctx context.Context, path string, date time.Time) error {
 	_, typ, e := Read(ctx, path)
 	if e != nil {
-		return e
+		return importerr.Wrap(importerr.MetadataRead, e)
 	}
 	stamp := date.Format("2006:01:02 15:04:05")
 	args := []string{"-overwrite_original_in_place", "-P"}
@@ -116,16 +120,19 @@ func Write(ctx context.Context, path string, date time.Time) error {
 	case "MP4", "MOV":
 		args = append(args, "-QuickTime:CreateDate="+date.UTC().Format("2006:01:02 15:04:05"), "-QuickTime:TrackCreateDate="+date.UTC().Format("2006:01:02 15:04:05"), "-QuickTime:MediaCreateDate="+date.UTC().Format("2006:01:02 15:04:05"), "-Keys:CreationDate="+date.Format("2006:01:02 15:04:05-07:00"), "-XMP-exif:DateTimeOriginal="+date.Format("2006:01:02 15:04:05-07:00"))
 	default:
-		return fmt.Errorf("formato %s sem suporte à gravação de data", typ)
+		return importerr.Wrap(importerr.MetadataUnsupported, fmt.Errorf("formato %s sem suporte à gravação de data", typ))
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	if b, e := exec.CommandContext(ctx, "exiftool", append(args, path)...).CombinedOutput(); e != nil {
-		return fmt.Errorf("ExifTool: %s: %w", strings.TrimSpace(string(b)), e)
+		if ctx.Err() != nil {
+			e = ctx.Err()
+		}
+		return importerr.Wrap(importerr.MetadataWrite, fmt.Errorf("ExifTool: %s: %w", strings.TrimSpace(string(b)), e))
 	}
 	got, _, e := Read(ctx, path)
 	if e != nil || got.IsZero() || !got.Equal(date) {
-		return fmt.Errorf("data gravada não pôde ser verificada")
+		return importerr.New(importerr.MetadataMismatch, "data gravada não pôde ser verificada")
 	}
 	return nil
 }

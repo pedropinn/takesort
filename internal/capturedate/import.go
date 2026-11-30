@@ -3,7 +3,7 @@ package capturedate
 import (
 	"context"
 	"crypto/sha256"
-	"fmt"
+	"github.com/pinn/takesort/internal/importerr"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,24 +13,24 @@ import (
 func hash(path string) ([32]byte, error) {
 	b, e := os.Open(path)
 	if e != nil {
-		return [32]byte{}, e
+		return [32]byte{}, importerr.Wrap(importerr.SourceOpen, e)
 	}
 	defer b.Close()
 	h := sha256.New()
 	_, e = io.Copy(h, b)
 	var sum [32]byte
 	copy(sum[:], h.Sum(nil))
-	return sum, e
+	return sum, importerr.Wrap(importerr.HashRead, e)
 }
 func copyFile(src, dst string) error {
 	in, e := os.Open(src)
 	if e != nil {
-		return e
+		return importerr.Wrap(importerr.SourceOpen, e)
 	}
 	defer in.Close()
 	out, e := os.OpenFile(dst, os.O_WRONLY|os.O_TRUNC, 0640)
 	if e != nil {
-		return e
+		return importerr.Wrap(importerr.DestinationOpen, e)
 	}
 	_, e = io.Copy(out, in)
 	if e == nil {
@@ -38,9 +38,9 @@ func copyFile(src, dst string) error {
 	}
 	ce := out.Close()
 	if e != nil {
-		return e
+		return importerr.Wrap(importerr.FileClose, e)
 	}
-	return ce
+	return importerr.Wrap(importerr.FileClose, ce)
 }
 
 // Import stages independently and publishes exclusively. A failed metadata edit
@@ -48,57 +48,57 @@ func copyFile(src, dst string) error {
 func Import(ctx context.Context, src, dst string, date time.Time) (warning string, err error) {
 	st, err := os.Lstat(src)
 	if err != nil {
-		return "", err
+		return "", importerr.Wrap(importerr.SourceStat, err)
 	}
 	if !st.Mode().IsRegular() {
-		return "", fmt.Errorf("origem inválida")
+		return "", importerr.New(importerr.InvalidPath, "origem inválida")
 	}
 	original, err := hash(src)
 	if err != nil {
-		return "", err
+		return "", importerr.Wrap(importerr.SourceStat, err)
 	}
 	if err = os.MkdirAll(filepath.Dir(dst), 0750); err != nil {
-		return "", err
+		return "", importerr.Wrap(importerr.DirectoryCreate, err)
 	}
 	file, err := os.CreateTemp(filepath.Dir(dst), ".takesort-date-*")
 	if err != nil {
-		return "", err
+		return "", importerr.Wrap(importerr.DestinationOpen, err)
 	}
 	temp := file.Name()
 	file.Close()
 	defer os.Remove(temp)
 	if err = copyFile(src, temp); err != nil {
-		return "", err
+		return "", importerr.Wrap(importerr.TemporaryRemove, err)
 	}
 	copied, err := hash(temp)
 	if err != nil || copied != original {
-		return "", fmt.Errorf("cópia divergente; origem preservada")
+		return "", importerr.New(importerr.CopyMismatch, "cópia divergente; origem preservada")
 	}
 	if err = Write(ctx, temp, date); err != nil {
-		warning = "Importado sem atualizar a data nos metadados: " + err.Error()
+		warning = string(importerr.Details(err)[0].Code) + ": " + "Importado sem atualizar a data nos metadados: " + err.Error()
 		if err = copyFile(src, temp); err != nil {
-			return warning, err
+			return warning, importerr.Wrap(importerr.TemporaryRemove, err)
 		}
 		sum, e := hash(temp)
 		if e != nil || sum != original {
-			return warning, fmt.Errorf("origem mudou; importação cancelada")
+			return warning, importerr.New(importerr.SourceChanged, "origem mudou; importação cancelada")
 		}
 	}
 	if err = os.Chtimes(temp, st.ModTime(), st.ModTime()); err != nil {
-		return warning, err
+		return warning, importerr.Wrap(importerr.TimestampWrite, err)
 	}
 	result, err := hash(temp)
 	if err != nil {
-		return warning, err
+		return warning, importerr.Wrap(importerr.TimestampWrite, err)
 	}
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0640)
 	if err != nil {
-		return warning, err
+		return warning, importerr.Wrap(importerr.DestinationOpen, err)
 	}
 	identity, e := out.Stat()
 	if e != nil {
 		out.Close()
-		return warning, e
+		return warning, importerr.Wrap(importerr.FileClose, e)
 	}
 	cleanup := func() {
 		if st, e := os.Lstat(dst); e == nil && os.SameFile(identity, st) {
@@ -109,7 +109,7 @@ func Import(ctx context.Context, src, dst string, date time.Time) (warning strin
 	if e != nil {
 		out.Close()
 		cleanup()
-		return warning, e
+		return warning, importerr.Wrap(importerr.FileClose, e)
 	}
 	_, err = io.Copy(out, in)
 	in.Close()
@@ -122,16 +122,16 @@ func Import(ctx context.Context, src, dst string, date time.Time) (warning strin
 	}
 	if err != nil {
 		cleanup()
-		return warning, err
+		return warning, importerr.Wrap(importerr.FileClose, err)
 	}
 	sum, e := hash(dst)
 	current, se := hash(src)
 	if e != nil || se != nil || sum != result || current != original {
 		cleanup()
-		return warning, fmt.Errorf("verificação falhou; origem preservada")
+		return warning, importerr.New(importerr.ContentMismatch, "verificação falhou; origem preservada")
 	}
 	if err = os.Chtimes(dst, st.ModTime(), st.ModTime()); err != nil {
-		return warning, err
+		return warning, importerr.Wrap(importerr.TimestampWrite, err)
 	}
-	return warning, os.Remove(src)
+	return warning, importerr.Wrap(importerr.SourceRemove, os.Remove(src))
 }

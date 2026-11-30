@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/pinn/takesort/internal/capturedate"
+	"github.com/pinn/takesort/internal/importerr"
 	"io"
 	"io/fs"
 	"net/http"
@@ -22,6 +23,13 @@ import (
 var assets embed.FS
 var previewMu sync.Mutex
 
+func importHTTPError(w http.ResponseWriter, err error, status int) {
+	details := importerr.Details(err)
+	if len(details) > 0 {
+		w.Header().Set("X-Import-Error-Code", string(details[0].Code))
+	}
+	http.Error(w, err.Error(), status)
+}
 func jsonReply(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(v)
@@ -42,11 +50,17 @@ func decode(w http.ResponseWriter, r *http.Request, v any) error {
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
 	static, _ := fs.Sub(assets, "assets")
+	mux.HandleFunc("GET /api/import-progress/events", s.progressEvents)
+	mux.HandleFunc("GET /api/import-error-codes", func(w http.ResponseWriter, r *http.Request) { jsonReply(w, importerr.Catalog()) })
+	mux.HandleFunc("GET /api/import-progress/failures", func(w http.ResponseWriter, r *http.Request) {
+		s.progressMu.Lock()
+		failures := append([]FailureDetail{}, s.progressFailures...)
+		s.progressMu.Unlock()
+		jsonReply(w, failures)
+	})
 	mux.Handle("/", http.FileServer(http.FS(static)))
 	mux.HandleFunc("GET /api/import-progress", func(w http.ResponseWriter, r *http.Request) {
-		s.progressMu.Lock()
-		view := s.progressView
-		s.progressMu.Unlock()
+		view := s.snapshotProgress()
 		jsonReply(w, view)
 	})
 	mux.HandleFunc("POST /api/import-progress/dismiss", func(w http.ResponseWriter, r *http.Request) {
@@ -60,7 +74,7 @@ func (s *Service) Handler() http.Handler {
 			s.state.ImportSession.Dismissed = true
 		}
 		if err := s.save(); err != nil {
-			http.Error(w, err.Error(), 500)
+			importHTTPError(w, err, 500)
 			return
 		}
 		jsonReply(w, map[string]bool{"ok": true})
@@ -82,14 +96,14 @@ func (s *Service) Handler() http.Handler {
 			s.state.Notifications[i].Read = true
 		}
 		if e := s.save(); e != nil {
-			http.Error(w, e.Error(), 500)
+			importHTTPError(w, e, 500)
 			return
 		}
 		jsonReply(w, map[string]bool{"ok": true})
 	})
 	mux.HandleFunc("POST /api/refresh", func(w http.ResponseWriter, r *http.Request) {
 		if err := s.refresh(); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			importHTTPError(w, err, http.StatusInternalServerError)
 			return
 		}
 		previewMu.Lock()
@@ -106,7 +120,7 @@ func (s *Service) Handler() http.Handler {
 		}
 		previewMu.Unlock()
 		if err != nil && !os.IsNotExist(err) {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			importHTTPError(w, err, http.StatusInternalServerError)
 			return
 		}
 		jsonReply(w, map[string]bool{"ok": true})
@@ -119,13 +133,13 @@ func (s *Service) Handler() http.Handler {
 			Association string   `json:"association"`
 		}
 		if e := decode(w, r, &q); e != nil {
-			http.Error(w, e.Error(), http.StatusBadRequest)
+			importHTTPError(w, e, http.StatusBadRequest)
 			return
 		}
 		if q.Camera != nil {
 			*q.Camera = strings.TrimSpace(*q.Camera)
 			if e := component(*q.Camera); e != nil {
-				http.Error(w, e.Error(), http.StatusBadRequest)
+				importHTTPError(w, e, http.StatusBadRequest)
 				return
 			}
 		}
@@ -176,7 +190,7 @@ func (s *Service) Handler() http.Handler {
 		}
 		s.identify()
 		if e := s.save(); e != nil {
-			http.Error(w, e.Error(), http.StatusInternalServerError)
+			importHTTPError(w, e, http.StatusInternalServerError)
 			return
 		}
 		jsonReply(w, map[string]bool{"ok": true})
@@ -202,14 +216,14 @@ func (s *Service) planHandler(confirm bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var o Options
 		if e := decode(w, r, &o); e != nil {
-			http.Error(w, e.Error(), http.StatusBadRequest)
+			importHTTPError(w, e, http.StatusBadRequest)
 			return
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		p, e := s.plan(o)
 		if e != nil {
-			http.Error(w, e.Error(), http.StatusBadRequest)
+			importHTTPError(w, e, http.StatusBadRequest)
 			return
 		}
 		if confirm {
@@ -246,7 +260,7 @@ func (s *Service) planHandler(confirm bool) http.HandlerFunc {
 		}
 		s.state.Options = o
 		if e = s.save(); e != nil {
-			http.Error(w, e.Error(), http.StatusInternalServerError)
+			importHTTPError(w, e, http.StatusInternalServerError)
 			return
 		}
 		jsonReply(w, p)
@@ -274,7 +288,7 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	cache := filepath.Join(s.data, "previews")
 	if e = os.MkdirAll(cache, 0750); e != nil {
-		http.Error(w, e.Error(), http.StatusInternalServerError)
+		importHTTPError(w, e, http.StatusInternalServerError)
 		return
 	}
 	dest := filepath.Join(cache, fmt.Sprintf("%s-%d.jpg", file.ID, file.Modified.UnixNano()))

@@ -208,19 +208,37 @@ os avisos no log. A API oferece GET /api/notifications e POST
 
 ## Andamento da importação
 
-A interface mostra um painel com total, concluídos, restantes e falhas, em
-quantidade de arquivos e volume. Novas seleções confirmadas durante uma importação
-ativa são somadas ao mesmo resumo. Ao terminar, o resultado permanece até Fechar
-ou iniciar outra importação. O resumo sobrevive a recargas e reinícios.
+O painel mostra arquivos concluídos, falhas e uma barra global com GB concluídos /
+total. O volume que falta inclui os arquivos com falha, destacados separadamente.
+A tabela fica recolhida em **Detalhes**. O botão **ⓘ** abre os caminhos, códigos,
+descrições e detalhes técnicos das falhas. O modal fecha por clique externo,
+Escape ou Fechar, sem interromper a importação. Os diagnósticos são persistentes.
 
-O arquivo atual mostra cópia, atualização de metadados, verificação ou finalização.
-Cópias e verificações têm contadores por etapa, atualizados a cada segundo,
-inclusive com modais abertos. O volume concluído só cresce após a verificação e
-finalização; leituras de hash e cópias intermediárias não duplicam o total.
-Descartes de THM/SRT aparecem separadamente, sem volume importado.
+O backend define `importerr.ErrorCode` e um catálogo com nome/descrição de cada
+código, incluindo variantes de permissão, espaço, ausência, conflito, cancelamento
+e timeout por operação. Erros preservam `errors.Is`/`errors.As` e erros associados
+de rollback. Registros antigos recebem IMPORT_LEGACY_ERROR sem classificação por
+comparação de mensagens. Avisos de metadados não contam como falha se a importação
+dos bytes originais foi concluída. O texto `error` continua disponível; diagnósticos
+estruturados ficam em `errorDetails` e `warningDetails`.
 
-Tamanhos abaixo de 1024 MB aparecem em MB; a partir desse limite, em GB, usando
-base 1024 e uma casa decimal. A API oferece GET /api/import-progress e POST
-/api/import-progress/dismiss. O progresso detalhado é transitório; totais e
-resultados são persistentes. Na recuperação de uma importação os contadores da
-etapa reiniciam. O daemon separado continua independente do painel web.
+Endpoints: GET /api/import-error-codes, GET /api/import-progress/failures,
+GET /api/import-progress, POST /api/import-progress/dismiss e
+GET /api/import-progress/events (SSE). Respostas de erro HTTP expõem também
+X-Import-Error-Code, mantendo o texto existente para compatibilidade.
+
+Uma conexão SSE recebe mudanças no máximo uma vez por segundo e heartbeat a cada
+15 segundos. O produtor é compartilhado entre clientes e para quando não há
+ouvintes. Abas ocultas desconectam. A lista atualiza por mudanças persistidas,
+com intervalo mínimo de 2 segundos, adiando reconstruções durante edição/modal.
+Bytes usam acumuladores atômicos; hashes e cópias intermediárias não duplicam o
+volume concluído. Detalhes das falhas são consultados ao abrir ou quando mudam.
+
+Comparação controlada com 400 registros estáveis, 12 segundos e um cliente:
+14 requisições/420.658 bytes com polling contra 2 requisições/208.570 bytes com SSE,
+incluindo a carga inicial da lista. O stream enviou um snapshot. A CPU do processo
+variou 2 contra 1 ticks, amostra pequena demais para inferir ganho de CPU. Essa
+comparação não mede cópia de mídia nem atribui o consumo do importador à interface.
+
+Tamanhos comuns usam MB abaixo de 1024 MB e GB a partir desse limite. A barra
+global usa sempre GB, com uma casa decimal. O daemon separado continua sem painel.

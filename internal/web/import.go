@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/pinn/takesort/internal/importerr"
 	"io"
 	"log/slog"
 	"os"
@@ -18,28 +19,29 @@ import (
 )
 
 type PlanItem struct {
-	ID          string `json:"id"`
-	Source      string `json:"source"`
-	Destination string `json:"destination"`
-	Action      string `json:"action"`
-	Error       string `json:"error"`
+	ID           string             `json:"id"`
+	Source       string             `json:"source"`
+	Destination  string             `json:"destination"`
+	Action       string             `json:"action"`
+	Error        string             `json:"error"`
+	ErrorDetails []importerr.Detail `json:"errorDetails,omitempty"`
 }
 
 func (s *Service) plan(o Options) ([]PlanItem, error) {
 	if filepath.IsAbs(o.Subfolder) {
-		return nil, errors.New("subpasta precisa ser relativa")
+		return nil, importerr.New(importerr.InvalidPath, "subpasta precisa ser relativa")
 	}
 	if _, e := safePath(s.media, o.Subfolder); e != nil {
-		return nil, e
+		return nil, importerr.Wrap(importerr.InvalidPath, e)
 	}
 	switch o.Layout {
 	case "", "default", "none", "type", "camera", "type/camera", "camera/type":
 	default:
-		return nil, errors.New("organização inválida")
+		return nil, importerr.New(importerr.InvalidOptions, "organização inválida")
 	}
 	for _, v := range o.Descriptions {
 		if e := component(strings.TrimSpace(v)); e != nil {
-			return nil, e
+			return nil, importerr.Wrap(importerr.InvalidOptions, e)
 		}
 	}
 	for _, id := range o.IDs {
@@ -51,7 +53,7 @@ func (s *Service) plan(o Options) ([]PlanItem, error) {
 	}
 	firstDay, err := s.customFirstDay(o)
 	if err != nil {
-		return nil, err
+		return nil, importerr.Wrap(importerr.InvalidOptions, err)
 	}
 	result := []PlanItem{}
 	seen := map[string]bool{}
@@ -63,18 +65,21 @@ func (s *Service) plan(o Options) ([]PlanItem, error) {
 		seen[id] = true
 		f := s.state.Files[id]
 		if f == nil {
-			return nil, errors.New("arquivo não encontrado")
+			return nil, importerr.New(importerr.FileUnavailable, "arquivo não encontrado")
 		}
 		p := PlanItem{ID: id, Source: f.Path, Action: "move"}
 		if f.Status != "pending" && f.Status != "error" {
 			p.Error = "arquivo indisponível ou em processamento"
+			p.ErrorDetails = importerr.Details(importerr.New(importerr.FileUnavailable, p.Error))
 		}
 		if f.Conflict {
 			p.Error = "câmeras divergentes na associação"
+			p.ErrorDetails = importerr.Details(importerr.New(importerr.CameraConflict, p.Error))
 		}
 		if f.Kind == "unknown" {
 			p.Action = "keep"
 			p.Error = "formato desconhecido: preservado para revisão"
+			p.ErrorDetails = importerr.Details(importerr.New(importerr.UnsupportedFormat, p.Error))
 		}
 		date := f.Date
 		if v := o.Dates[id]; v != "" {
@@ -82,7 +87,7 @@ func (s *Service) plan(o Options) ([]PlanItem, error) {
 		}
 		t, e := time.Parse("2006-01-02", date)
 		if e != nil {
-			return nil, errors.New("data inválida")
+			return nil, importerr.New(importerr.InvalidDate, "data inválida")
 		}
 		if f.Kind == "trash" {
 			p.Action = "delete"
@@ -91,7 +96,7 @@ func (s *Service) plan(o Options) ([]PlanItem, error) {
 			if o.Custom != nil {
 				dir, e = customDest(o, f, t, firstDay)
 				if e != nil {
-					return nil, e
+					return nil, importerr.Wrap(importerr.InvalidOptions, e)
 				}
 			} else if o.Layout == "default" || o.Layout == "" {
 				dir = mover.BuildDestPath(s.media, t, classifier.Classify(f.Path))
@@ -113,7 +118,7 @@ func (s *Service) plan(o Options) ([]PlanItem, error) {
 					camera = "não identificada"
 				}
 				if e := component(camera); e != nil {
-					return nil, e
+					return nil, importerr.Wrap(importerr.InvalidOptions, e)
 				}
 				switch o.Layout {
 				case "type":
@@ -134,13 +139,17 @@ func (s *Service) plan(o Options) ([]PlanItem, error) {
 			full, e := safePath(s.media, p.Destination)
 			if e != nil {
 				p.Error = e.Error()
+				p.ErrorDetails = importerr.Details(importerr.Wrap(importerr.DestinationStat, e))
 			} else if _, e = os.Lstat(full); e == nil {
 				p.Error = "destino já existe"
+				p.ErrorDetails = importerr.Details(importerr.New(importerr.DestinationExists, p.Error))
 			} else if !os.IsNotExist(e) {
 				p.Error = e.Error()
+				p.ErrorDetails = importerr.Details(importerr.Wrap(importerr.DestinationStat, e))
 			}
 			if destinations[p.Destination] {
 				p.Error = "dois arquivos possuem o mesmo destino"
+				p.ErrorDetails = importerr.Details(importerr.New(importerr.DestinationCollision, p.Error))
 			}
 			destinations[p.Destination] = true
 		}
@@ -154,24 +163,24 @@ func digest(path string) (string, error) {
 func digestContext(ctx context.Context, path string) (string, error) {
 	f, e := os.Open(path)
 	if e != nil {
-		return "", e
+		return "", importerr.Wrap(importerr.SourceOpen, e)
 	}
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
 	if err != nil {
-		return "", err
+		return "", importerr.Wrap(importerr.SourceStat, err)
 	}
 	ctx = phaseContext(ctx, "verifying", info.Size())
 	h := sha256.New()
 	if _, e = io.Copy(h, contextReader{ctx, f}); e != nil {
-		return "", e
+		return "", importerr.Wrap(importerr.HashRead, e)
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 func syncDir(path string) error {
 	d, e := os.Open(path)
 	if e != nil {
-		return e
+		return importerr.Wrap(importerr.SourceOpen, e)
 	}
 	defer func() { _ = d.Close() }()
 	return d.Sync()
@@ -207,7 +216,7 @@ func (s *Service) execute(f *File) (result error) {
 
 	src, e := safePath(s.input, f.Path)
 	if e != nil {
-		return e
+		return importerr.Wrap(importerr.InvalidPath, e)
 	}
 	st, e := os.Stat(src)
 	if os.IsNotExist(e) && f.Status == "moving" {
@@ -218,7 +227,7 @@ func (s *Service) execute(f *File) (result error) {
 		}
 		dst, de := safePath(s.media, f.Destination)
 		if de != nil {
-			return de
+			return importerr.Wrap(importerr.InvalidPath, de)
 		}
 		d, de := digestContext(s.contextFor(f), dst)
 		if de == nil && d == f.resultDigest() {
@@ -226,23 +235,23 @@ func (s *Service) execute(f *File) (result error) {
 			f.Attempt = nil
 			return s.persist(f)
 		}
-		return errors.New("origem ausente; recuperação requer revisão")
+		return importerr.New(importerr.SourceMissing, "origem ausente; recuperação requer revisão")
 	}
 	if e != nil {
-		return e
+		return importerr.Wrap(importerr.SourceStat, e)
 	}
 	if st.Size() != f.Size || !st.ModTime().Equal(f.Modified) {
-		return errors.New("arquivo mudou desde a revisão")
+		return importerr.New(importerr.SourceChanged, "arquivo mudou desde a revisão")
 	}
 	if f.Destination == "DELETE" {
 		f.Status = "moving"
 		f.Attempt = &MoveAttempt{Files: map[string]string{}}
 		if e = s.persist(f); e != nil {
-			return e
+			return importerr.Wrap(importerr.StatePersist, e)
 		}
 		phaseContext(s.contextFor(f), "finalizing", 0)
 		if e = os.Remove(src); e != nil {
-			return e
+			return importerr.Wrap(importerr.SourceRemove, e)
 		}
 		f.Status = "done"
 		f.Attempt = nil
@@ -250,7 +259,7 @@ func (s *Service) execute(f *File) (result error) {
 	}
 	dst, e := safePath(s.media, f.Destination)
 	if e != nil {
-		return e
+		return importerr.Wrap(importerr.InvalidPath, e)
 	}
 	if f.Attempt != nil {
 		// A transformed destination journaled before a crash can be finalized only
@@ -259,49 +268,49 @@ func (s *Service) execute(f *File) (result error) {
 		sum, sumErr := digestContext(s.contextFor(f), dst)
 		rel, _ := filepath.Rel(s.media, dst)
 		if f.OutputDigest == "" || statErr != nil || sumErr != nil || sum != f.OutputDigest || f.Attempt.Files[rel] != fileIdentity(st) {
-			return errors.New("importação interrompida; tentativa cancelada")
+			return importerr.New(importerr.Interrupted, "importação interrompida; tentativa cancelada")
 		}
 	}
 	if err := s.contextFor(f).Err(); err != nil {
-		return err
+		return importerr.Wrap(importerr.CopyWrite, err)
 	}
 	if f.Status != "moving" {
 		if _, e = os.Lstat(dst); !os.IsNotExist(e) {
-			return errors.New("destino já existe")
+			return importerr.New(importerr.DestinationExists, "destino já existe")
 		}
 		f.OutputDigest = ""
 		f.Digest, e = digestContext(s.contextFor(f), src)
 		if e != nil {
-			return e
+			return importerr.Wrap(importerr.DestinationStat, e)
 		}
 		f.Status = "moving"
 		f.Attempt = &MoveAttempt{Files: map[string]string{}}
 		if e = s.persist(f); e != nil {
-			return e
+			return importerr.Wrap(importerr.StatePersist, e)
 		}
 	}
 	if _, e = os.Stat(dst); os.IsNotExist(e) {
 		if e = os.MkdirAll(filepath.Dir(dst), 0750); e != nil {
-			return e
+			return importerr.Wrap(importerr.DirectoryCreate, e)
 		}
 		if _, e = safePath(s.media, f.Destination); e != nil {
-			return e
+			return importerr.Wrap(importerr.InvalidPath, e)
 		}
 		// Hard links remain the fast path on compatible filesystems.
 		if e = s.publishWithDate(src, dst, f); e != nil {
-			return e
+			return importerr.Wrap(importerr.InvalidPath, e)
 		}
 		if e = syncDir(filepath.Dir(dst)); e != nil {
-			return e
+			return importerr.Wrap(importerr.DirectorySync, e)
 		}
 
 	} else if e != nil {
-		return e
+		return importerr.Wrap(importerr.DirectorySync, e)
 	}
 	if _, err := os.Stat(src); os.IsNotExist(err) {
 		sum, err := digestContext(s.contextFor(f), dst)
 		if err != nil || sum != f.resultDigest() {
-			return errors.New("movimentação requer revisão; destino preservado")
+			return importerr.New(importerr.RecoveryMismatch, "movimentação requer revisão; destino preservado")
 		}
 		f.Status = "done"
 		f.Error = ""
@@ -310,30 +319,30 @@ func (s *Service) execute(f *File) (result error) {
 	}
 	a, e := digestContext(s.contextFor(f), src)
 	if e != nil {
-		return e
+		return importerr.Wrap(importerr.StatePersist, e)
 	}
 	b, e := digestContext(s.contextFor(f), dst)
 	if e != nil {
-		return e
+		return importerr.Wrap(importerr.StatePersist, e)
 	}
 	if a != f.Digest || b != f.resultDigest() {
-		return errors.New("conteúdo mudou; origem preservada")
+		return importerr.New(importerr.ContentMismatch, "conteúdo mudou; origem preservada")
 	}
 	temp := filepath.Join(filepath.Dir(dst), ".takesort-"+f.ID)
 	if sum, err := digestContext(s.contextFor(f), temp); err == nil && sum == f.resultDigest() {
 		if err = os.Remove(temp); err != nil {
-			return err
+			return importerr.Wrap(importerr.TemporaryRemove, err)
 		}
 	}
 	if e = s.contextFor(f).Err(); e != nil {
-		return e
+		return importerr.Wrap(importerr.TemporaryRemove, e)
 	}
 	phaseContext(s.contextFor(f), "finalizing", 0)
 	if e = os.Remove(src); e != nil {
-		return e
+		return importerr.Wrap(importerr.SourceRemove, e)
 	}
 	if e = syncDir(filepath.Dir(src)); e != nil {
-		return e
+		return importerr.Wrap(importerr.DirectorySync, e)
 	}
 	f.Status = "done"
 	f.Error = ""
@@ -362,7 +371,7 @@ func (s *Service) persist(f *File) error {
 			}
 		}
 		if !found {
-			s.state.Notifications = append(s.state.Notifications, Notification{ID: f.ID, File: f.Path, Message: f.MetadataWarning, Created: s.now()})
+			s.state.Notifications = append(s.state.Notifications, Notification{ID: f.ID, File: f.Path, Message: f.MetadataWarning, Details: f.WarningDetails, Created: s.now()})
 			if len(s.state.Notifications) > 200 {
 				s.state.Notifications = s.state.Notifications[len(s.state.Notifications)-200:]
 			}
@@ -397,9 +406,10 @@ func (s *Service) work() error {
 			f = s.state.Files[copy.ID]
 			f.Status = "error"
 			f.Error = e.Error()
+			f.ErrorDetails = importerr.Details(e)
 			s.finishProgress(f)
 			if e = s.save(); e != nil {
-				return e
+				return importerr.Wrap(importerr.StatePersist, e)
 			}
 		}
 		return nil
@@ -415,13 +425,14 @@ func (s *Service) work() error {
 	}
 	plan, e := s.plan(Options{IDs: ids, Layout: "default"})
 	if e != nil {
-		return e
+		return importerr.Wrap(importerr.StatePersist, e)
 	}
 	for _, p := range plan {
 		f := s.state.Files[p.ID]
 		if p.Error != "" {
 			f.Status = "error"
 			f.Error = p.Error
+			f.ErrorDetails = p.ErrorDetails
 			continue
 		}
 		f.Destination = p.Destination

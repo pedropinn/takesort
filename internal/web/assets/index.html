@@ -18,16 +18,17 @@
     <p id="notice" role="status" hidden></p>
     <section id="import-progress" hidden aria-labelledby="progress-title">
       <div class="progress-heading"><h2 id="progress-title">Importação</h2><button id="dismiss-progress" hidden>Fechar</button></div>
-      <p id="progress-status" role="status"></p><p id="progress-connection" role="status" hidden>Andamento temporariamente indisponível.</p>
-      <progress id="progress-total" max="1" value="0" aria-label="Volume concluído"></progress>
+      <div class="progress-summary"><p id="progress-status" role="status"></p><button id="show-failures" class="info-button" aria-label="Ver detalhes das falhas" hidden>i</button></div><p id="progress-connection" role="status" hidden>Andamento temporariamente indisponível.</p>
+      <div class="global-progress"><progress id="progress-total" max="1" value="0" aria-label="Volume concluído"></progress><span id="progress-volume"></span></div><p id="progress-left"></p><details id="progress-details"><summary>Detalhes</summary>
       <table><caption>Resumo da importação</caption><thead><tr><th scope="col">Status</th><th scope="col">Arquivos</th><th scope="col">Volume</th></tr></thead><tbody id="progress-rows"></tbody></table>
-      <p id="progress-discards" hidden></p><p id="progress-current"></p><progress id="progress-file" max="1" aria-label="Etapa do arquivo atual" hidden></progress>
+      </details><p id="progress-discards" hidden></p><p id="progress-current"></p><progress id="progress-file" max="1" aria-label="Etapa do arquivo atual" hidden></progress>
     </section>
     <p id="empty-state" role="status" hidden>Sem arquivos pendentes.</p>
     <div id="selection-bar" class="selection-bar" hidden><label><input id="select-all" type="checkbox">Selecionar todos</label><span id="selection-count" aria-live="polite">Nenhum arquivo selecionado</span><button id="edit-date" disabled>Editar data</button></div>
     <div id="files"></div>
     <footer id="page-footer" hidden><p class="hint">Após 30 dias na entrada, arquivos reconhecidos são importados com a estrutura padrão. Desconhecidos ficam para revisão.</p></footer>
   </main>
+  <dialog id="failures-dialog" aria-labelledby="failures-title"><div class="dialog-heading"><h2 id="failures-title">Falhas da importação</h2><button id="close-failures" autofocus>Fechar</button></div><div id="failures-list" role="status"></div></dialog>
   <dialog id="date-dialog" aria-labelledby="date-title"><h2 id="date-title">Editar data</h2><p id="date-summary"></p><p>A organização será atualizada agora. Os metadados serão gravados na importação, preservando o horário quando disponível.</p><label class="field">Data<input type="date" id="date-input" required></label><p id="date-error" class="error" role="alert"></p><button id="cancel-date">Cancelar</button><button id="apply-date" class="primary">Aplicar</button></dialog>
   <dialog id="notifications-dialog" aria-labelledby="notifications-title"><div class="dialog-heading"><h2 id="notifications-title">Notificações</h2><button id="close-notifications">Fechar</button></div><button id="read-notifications">Marcar todas como lidas</button><div id="notifications-list"></div></dialog>
   <dialog id="custom-dialog" aria-labelledby="custom-title">

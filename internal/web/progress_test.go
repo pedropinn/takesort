@@ -10,11 +10,8 @@ import (
 	"time"
 )
 
-func view(s *Service) ImportProgress {
-	s.progressMu.Lock()
-	defer s.progressMu.Unlock()
-	return s.progressView
-}
+func view(s *Service) ImportProgress { return s.snapshotProgress() }
+
 func TestProgressSessionAccounting(t *testing.T) {
 	s := service(t)
 	a := add(t, s, "a.wav")
@@ -39,7 +36,7 @@ func TestProgressSessionAccounting(t *testing.T) {
 	if halfway.Current.Bytes != 5 || halfway.Done.Bytes != 0 {
 		t.Fatal(halfway)
 	}
-	phaseContext(ctx, "verifying", a.Size)
+	ctx = phaseContext(ctx, "verifying", a.Size)
 	advanceProgress(ctx, 5)
 	if view(s).Current.Bytes != 5 {
 		t.Fatal("multiple passes counted together")

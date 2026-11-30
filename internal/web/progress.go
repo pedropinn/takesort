@@ -2,15 +2,20 @@ package web
 
 import (
 	"context"
+	"github.com/pinn/takesort/internal/importerr"
+	"reflect"
+	"sort"
+	"sync/atomic"
 	"time"
 )
 
 type ImportEntry struct {
-	ID     string `json:"id"`
-	Path   string `json:"path"`
-	Size   int64  `json:"size"`
-	Delete bool   `json:"delete"`
-	Status string `json:"status"`
+	Errors []importerr.Detail `json:"errors,omitempty"`
+	ID     string             `json:"id"`
+	Path   string             `json:"path"`
+	Size   int64              `json:"size"`
+	Delete bool               `json:"delete"`
+	Status string             `json:"status"`
 }
 type ImportSession struct {
 	ID        string                 `json:"id"`
@@ -30,17 +35,19 @@ type CurrentProgress struct {
 	Total int64  `json:"total"`
 }
 type ImportProgress struct {
-	ID              string          `json:"id"`
-	Visible         bool            `json:"visible"`
-	Active          bool            `json:"active"`
-	Total           ProgressAmount  `json:"total"`
-	Done            ProgressAmount  `json:"done"`
-	Remaining       ProgressAmount  `json:"remaining"`
-	Failed          ProgressAmount  `json:"failed"`
-	Discards        ProgressAmount  `json:"discards"`
-	Discarded       ProgressAmount  `json:"discarded"`
-	DiscardFailures int             `json:"discardFailures"`
-	Current         CurrentProgress `json:"current"`
+	FailuresRevision uint64          `json:"failuresRevision"`
+	Revision         uint64          `json:"revision"`
+	ID               string          `json:"id"`
+	Visible          bool            `json:"visible"`
+	Active           bool            `json:"active"`
+	Total            ProgressAmount  `json:"total"`
+	Done             ProgressAmount  `json:"done"`
+	Remaining        ProgressAmount  `json:"remaining"`
+	Failed           ProgressAmount  `json:"failed"`
+	Discards         ProgressAmount  `json:"discards"`
+	Discarded        ProgressAmount  `json:"discarded"`
+	DiscardFailures  int             `json:"discardFailures"`
+	Current          CurrentProgress `json:"current"`
 }
 
 func sessionActive(session *ImportSession) bool {
@@ -83,19 +90,35 @@ func (s *Service) finishProgress(f *File) {
 		return
 	}
 	e.Status = f.Status
+	e.Errors = f.ErrorDetails
+	if e.Status == "error" && len(e.Errors) == 0 {
+		e.Errors = importerr.Legacy(f.Error)
+	}
 	session.Entries[f.ID] = e
 }
 
 // Cache the durable summary independently of the queue lock. The lightweight
 // endpoint remains available during scanning, saving, and metadata inspection.
 func (s *Service) refreshProgress() {
-	view := ImportProgress{}
+	view := ImportProgress{Revision: s.progressRevision.Add(1)}
+	failures := []FailureDetail{}
 	session := s.state.ImportSession
 	if session != nil {
 		view.ID = session.ID
 		view.Visible = !session.Dismissed
 		view.Active = sessionActive(session)
 		for _, e := range session.Entries {
+			if e.Status == "error" {
+				details := e.Errors
+				if len(details) == 0 {
+					message := ""
+					if f := s.state.Files[e.ID]; f != nil {
+						message = f.Error
+					}
+					details = importerr.Legacy(message)
+				}
+				failures = append(failures, FailureDetail{e.Path, details})
+			}
 			if e.Delete {
 				view.Discards.Count++
 				if e.Status == "done" {
@@ -126,7 +149,13 @@ func (s *Service) refreshProgress() {
 			view.Current = s.progressView.Current
 		}
 	}
+	sort.Slice(failures, func(i, j int) bool { return failures[i].Path < failures[j].Path })
+	view.FailuresRevision = s.progressView.FailuresRevision
+	if !reflect.DeepEqual(failures, s.progressFailures) {
+		view.FailuresRevision++
+	}
 	s.progressView = view
+	s.progressFailures = failures
 }
 
 type progressKey struct{}
@@ -138,24 +167,39 @@ type progressTracker struct {
 func (s *Service) contextFor(f *File) context.Context {
 	return context.WithValue(s.moveContext(), progressKey{}, progressTracker{s, f.ID, f.Path})
 }
+
+type counterKey struct{}
+
 func phaseContext(ctx context.Context, stage string, total int64) context.Context {
 	if tracker, ok := ctx.Value(progressKey{}).(progressTracker); ok {
+		counter := &atomic.Int64{}
 		tracker.s.progressMu.Lock()
+		tracker.s.progressCounter = counter
 		tracker.s.progressView.Current = CurrentProgress{ID: tracker.id, Path: tracker.path, Stage: stage, Total: total}
 		tracker.s.progressMu.Unlock()
+		return context.WithValue(ctx, counterKey{}, counter)
 	}
 	return ctx
 }
 func advanceProgress(ctx context.Context, n int) {
-	if tracker, ok := ctx.Value(progressKey{}).(progressTracker); ok {
-		tracker.s.progressMu.Lock()
-		current := &tracker.s.progressView.Current
-		if current.ID == tracker.id {
-			current.Bytes += int64(n)
-			if current.Total > 0 && current.Bytes > current.Total {
-				current.Bytes = current.Total
-			}
-		}
-		tracker.s.progressMu.Unlock()
+	if counter, ok := ctx.Value(counterKey{}).(*atomic.Int64); ok {
+		counter.Add(int64(n))
 	}
+}
+func (s *Service) snapshotProgress() ImportProgress {
+	s.progressMu.Lock()
+	defer s.progressMu.Unlock()
+	p := s.progressView
+	if p.Current.ID != "" && s.progressCounter != nil {
+		p.Current.Bytes = s.progressCounter.Load()
+		if p.Current.Total > 0 && p.Current.Bytes > p.Current.Total {
+			p.Current.Bytes = p.Current.Total
+		}
+	}
+	return p
+}
+
+type FailureDetail struct {
+	Path   string             `json:"path"`
+	Errors []importerr.Detail `json:"errors"`
 }

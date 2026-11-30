@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/pinn/takesort/internal/importerr"
+	"io"
 	"os"
 	"path/filepath"
 )
@@ -25,11 +27,11 @@ func (s *Service) own(f *File, path string) error {
 	} // Legacy helpers do not create a journal.
 	st, err := os.Lstat(path)
 	if err != nil {
-		return err
+		return importerr.Wrap(importerr.TemporaryStat, err)
 	}
 	rel, err := filepath.Rel(s.media, path)
 	if err != nil {
-		return err
+		return importerr.Wrap(importerr.TemporaryStat, err)
 	}
 	f.Attempt.Files[rel] = fileIdentity(st)
 	return s.persist(f)
@@ -41,11 +43,11 @@ func (s *Service) rollback(f *File) error {
 	}
 	src, err := safePath(s.input, f.Path)
 	if err != nil {
-		return err
+		return importerr.Wrap(importerr.InvalidPath, err)
 	}
 	sum, err := digest(src)
 	if err != nil || sum != f.Digest {
-		return fmt.Errorf("rollback pendente: origem não pôde ser validada: %s", src)
+		return importerr.Wrap(importerr.RollbackSourceInvalid, fmt.Errorf("rollback pendente: origem não pôde ser validada: %s", src))
 	}
 	var failures []error
 	// A crash can occur after creation but before its identity was persisted.
@@ -56,19 +58,19 @@ func (s *Service) rollback(f *File) error {
 		}
 		path, e := safePath(s.media, rel)
 		if e != nil {
-			failures = append(failures, e)
+			failures = append(failures, importerr.Wrap(importerr.RollbackCleanup, e))
 			continue
 		}
 		if _, e = os.Lstat(path); e == nil {
-			failures = append(failures, fmt.Errorf("rollback pendente: arquivo sem identidade registrada: %s", path))
+			failures = append(failures, importerr.Wrap(importerr.RollbackUnowned, fmt.Errorf("rollback pendente: arquivo sem identidade registrada: %s", path)))
 		} else if !os.IsNotExist(e) {
-			failures = append(failures, e)
+			failures = append(failures, importerr.Wrap(importerr.RollbackCleanup, e))
 		}
 	}
 	for rel, identity := range f.Attempt.Files {
 		path, e := safePath(s.media, rel)
 		if e != nil {
-			failures = append(failures, e)
+			failures = append(failures, importerr.Wrap(importerr.RollbackCleanup, e))
 			continue
 		}
 		st, e := os.Lstat(path)
@@ -77,18 +79,18 @@ func (s *Service) rollback(f *File) error {
 			continue
 		}
 		if e != nil {
-			failures = append(failures, e)
+			failures = append(failures, importerr.Wrap(importerr.RollbackCleanup, e))
 			continue
 		}
 		if identity == "" || !st.Mode().IsRegular() || fileIdentity(st) != identity {
-			failures = append(failures, fmt.Errorf("rollback pendente: identidade divergente: %s", path))
+			failures = append(failures, importerr.Wrap(importerr.RollbackIdentity, fmt.Errorf("rollback pendente: identidade divergente: %s", path)))
 			continue
 		}
 		if e = os.Remove(path); e == nil {
 			e = syncDir(filepath.Dir(path))
 		}
 		if e != nil {
-			failures = append(failures, fmt.Errorf("limpeza falhou em %s: %w", path, e))
+			failures = append(failures, importerr.Wrap(importerr.RollbackCleanup, fmt.Errorf("limpeza falhou em %s: %w", path, e)))
 		} else {
 			delete(f.Attempt.Files, rel)
 		}
@@ -110,5 +112,8 @@ func (r contextReader) Read(p []byte) (int, error) {
 	}
 	n, err := r.reader.Read(p)
 	advanceProgress(r.ctx, n)
+	if err != nil && !errors.Is(err, io.EOF) {
+		err = importerr.Wrap(importerr.ContentRead, err)
+	}
 	return n, err
 }

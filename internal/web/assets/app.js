@@ -313,4 +313,3 @@ action("refresh", async () => {
   finally { $("refresh").disabled = false; }
 });
 load(true).catch(report);
-setInterval(() => { if (!document.querySelector("dialog[open]") && !document.querySelector("input:focus")) load().catch(report); }, 10000);

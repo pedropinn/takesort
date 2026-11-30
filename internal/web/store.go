@@ -9,41 +9,45 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/pinn/takesort/internal/importerr"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 type File struct {
-	CaptureTime       time.Time    `json:"captureTime,omitempty"`
-	DateRead          bool         `json:"dateRead"`
-	OutputDigest      string       `json:"outputDigest,omitempty"`
-	MetadataWarning   string       `json:"metadataWarning,omitempty"`
-	Attempt           *MoveAttempt `json:"moveAttempt,omitempty"`
-	AssociationCamera string       `json:"associationCamera"`
-	ID                string       `json:"id"`
-	Path              string       `json:"path"`
-	Size              int64        `json:"size"`
-	Modified          time.Time    `json:"modified"`
-	FirstSeen         time.Time    `json:"firstSeen"`
-	Date              string       `json:"date"`
-	DateSource        string       `json:"dateSource"`
-	Kind              string       `json:"kind"`
-	Model             string       `json:"model"`
-	Manual            string       `json:"manual"`
-	Camera            string       `json:"camera"`
-	CameraSource      string       `json:"cameraSource"`
-	Association       string       `json:"association"`
-	Detached          bool         `json:"detached"`
-	MetadataRead      bool         `json:"metadataRead"`
-	Conflict          bool         `json:"conflict"`
-	Status            string       `json:"status"`
-	Error             string       `json:"error"`
-	Destination       string       `json:"destination"`
-	Digest            string       `json:"digest,omitempty"`
+	ErrorDetails      []importerr.Detail `json:"errorDetails,omitempty"`
+	WarningDetails    []importerr.Detail `json:"warningDetails,omitempty"`
+	CaptureTime       time.Time          `json:"captureTime,omitempty"`
+	DateRead          bool               `json:"dateRead"`
+	OutputDigest      string             `json:"outputDigest,omitempty"`
+	MetadataWarning   string             `json:"metadataWarning,omitempty"`
+	Attempt           *MoveAttempt       `json:"moveAttempt,omitempty"`
+	AssociationCamera string             `json:"associationCamera"`
+	ID                string             `json:"id"`
+	Path              string             `json:"path"`
+	Size              int64              `json:"size"`
+	Modified          time.Time          `json:"modified"`
+	FirstSeen         time.Time          `json:"firstSeen"`
+	Date              string             `json:"date"`
+	DateSource        string             `json:"dateSource"`
+	Kind              string             `json:"kind"`
+	Model             string             `json:"model"`
+	Manual            string             `json:"manual"`
+	Camera            string             `json:"camera"`
+	CameraSource      string             `json:"cameraSource"`
+	Association       string             `json:"association"`
+	Detached          bool               `json:"detached"`
+	MetadataRead      bool               `json:"metadataRead"`
+	Conflict          bool               `json:"conflict"`
+	Status            string             `json:"status"`
+	Error             string             `json:"error"`
+	Destination       string             `json:"destination"`
+	Digest            string             `json:"digest,omitempty"`
 }
 type CustomOptions struct {
 	MergeDays       bool   `json:"mergeDays"`
@@ -61,11 +65,12 @@ type Options struct {
 	Layout       string            `json:"layout"`
 }
 type Notification struct {
-	ID      string    `json:"id"`
-	File    string    `json:"file"`
-	Message string    `json:"message"`
-	Created time.Time `json:"created"`
-	Read    bool      `json:"read"`
+	Details []importerr.Detail `json:"details,omitempty"`
+	ID      string             `json:"id"`
+	File    string             `json:"file"`
+	Message string             `json:"message"`
+	Created time.Time          `json:"created"`
+	Read    bool               `json:"read"`
 }
 type State struct {
 	ImportSession *ImportSession   `json:"importSession,omitempty"`
@@ -79,7 +84,13 @@ type observation struct {
 	Count    int
 }
 type Service struct {
+	hubRunning         bool
 	progressMu         sync.Mutex
+	progressCounter    *atomic.Int64
+	progressRevision   atomic.Uint64
+	progressFailures   []FailureDetail
+	hubMu              sync.Mutex
+	hubClients         map[chan []byte]bool
 	progressView       ImportProgress
 	ctx                context.Context
 	link               func(string, string) error
@@ -199,7 +210,8 @@ func safePath(root, relative string) (string, error) {
 	}
 	return p, nil
 }
-func (s *Service) save() error {
+func (s *Service) save() (result error) {
+	defer func() { result = importerr.Wrap(importerr.StatePersist, result) }()
 	b, e := json.Marshal(s.state)
 	if e != nil {
 		return e

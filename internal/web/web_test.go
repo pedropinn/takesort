@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"github.com/pinn/takesort/internal/classifier"
 	"net/http"
 	"net/http/httptest"
@@ -389,7 +390,7 @@ func TestPublishRejectsPermissionAndConflicts(t *testing.T) {
 	if e := os.WriteFile(dst, []byte("existing"), 0640); e != nil {
 		t.Fatal(e)
 	}
-	if e := copyExclusive(filepath.Join(s.input, f.Path), dst, f); !os.IsExist(e) {
+	if e := copyExclusive(filepath.Join(s.input, f.Path), dst, f); !errors.Is(e, os.ErrExist) {
 		t.Fatal("overwrote existing destination", e)
 	}
 	b, _ := os.ReadFile(dst)

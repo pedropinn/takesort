@@ -2,6 +2,7 @@ package web
 
 import (
 	"errors"
+	"github.com/pinn/takesort/internal/importerr"
 	"path/filepath"
 	"strings"
 	"time"
@@ -25,7 +26,7 @@ func (s *Service) customFirstDay(o Options) (time.Time, error) {
 	for _, id := range o.IDs {
 		f := s.state.Files[id]
 		if f == nil {
-			return first, errors.New("arquivo não encontrado")
+			return first, importerr.New(importerr.FileUnavailable, "arquivo não encontrado")
 		}
 		date := f.Date
 		if v := o.Dates[id]; v != "" {
@@ -33,7 +34,7 @@ func (s *Service) customFirstDay(o Options) (time.Time, error) {
 		}
 		day, err := time.Parse("2006-01-02", date)
 		if err != nil {
-			return first, errors.New("data inválida")
+			return first, importerr.New(importerr.InvalidDate, "data inválida")
 		}
 		if first.IsZero() || day.Before(first) {
 			first = day
@@ -70,7 +71,7 @@ func customDest(o Options, f *File, date, first time.Time) (string, error) {
 			camera = "não identificada"
 		}
 		if err := component(camera); err != nil {
-			return "", err
+			return "", importerr.Wrap(importerr.InvalidOptions, err)
 		}
 		dir = filepath.Join(dir, camera)
 	}

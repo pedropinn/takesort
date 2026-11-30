@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"fmt"
+	"github.com/pinn/takesort/internal/importerr"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -108,7 +109,13 @@ func New(deps Deps) *Orchestrator {
 }
 
 // ProcessFile runs the full pipeline for a single file.
-func (o *Orchestrator) ProcessFile(path string) error {
+func (o *Orchestrator) ProcessFile(path string) (result error) {
+	defer func() {
+		result = importerr.Wrap(importerr.UnexpectedError, result)
+		if result != nil {
+			o.deps.Logger.Error("import failure", "file", path, "errors", importerr.Details(result))
+		}
+	}()
 	logger := o.deps.Logger.With("file", filepath.Base(path))
 
 	// 0. Reject symlinks
@@ -194,7 +201,7 @@ func (o *Orchestrator) ProcessFile(path string) error {
 	if ft == classifier.Proxy {
 		logger.Info(logmsg.FileProxyProcessing, "dest", destDir, "date", fileDate.Format("2006-01-02"), "source", dateSource)
 		if err := o.deps.Proxy.ProcessProxy(path, destDir); err != nil {
-			logger.Error(logmsg.FileProxyFailed, "error", err)
+			logger.Error(logmsg.FileProxyFailed, "error", err, "errors", importerr.Details(importerr.Wrap(importerr.PublishRename, err)))
 			return o.deps.ErrorSink.MoveToErrors(path, o.deps.ErrorsDir)
 		}
 		return nil
@@ -203,7 +210,7 @@ func (o *Orchestrator) ProcessFile(path string) error {
 	// 10. Regular move
 	logger.Info(logmsg.FileMoving, "dest", destDir, "date", fileDate.Format("2006-01-02"), "source", dateSource)
 	if err := o.deps.Mover.MoveFile(path, destDir); err != nil {
-		logger.Error(logmsg.FileMoveFailed, "error", err)
+		logger.Error(logmsg.FileMoveFailed, "error", err, "errors", importerr.Details(importerr.Wrap(importerr.CopyWrite, err)))
 		return o.deps.ErrorSink.MoveToErrors(path, o.deps.ErrorsDir)
 	}
 
