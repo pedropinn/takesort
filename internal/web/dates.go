@@ -3,7 +3,6 @@ package web
 import (
 	"context"
 	"github.com/pinn/takesort/internal/capturedate"
-	"github.com/pinn/takesort/internal/importerr"
 	"path/filepath"
 	"strings"
 	"time"
@@ -50,24 +49,6 @@ func refreshDate(f *File) {
 	f.Date, f.DateSource = automaticDate(f.Path, f.Modified)
 }
 
-func (s *Service) resolveDate(f *File, path string) {
-	if !capturedate.Eligible(path) || f.DateRead {
-		return
-	}
-	t, source := capturedate.Resolve(s.moveContext(), path, f.Modified)
-	if f.DateSource == dateManual {
-		if source == "modtime" {
-			t = time.Time{}
-		}
-		f.CaptureTime = capturedate.Manual(f.Date, t, path)
-	} else {
-		f.Date = t.Format("2006-01-02")
-		f.DateSource = source
-		f.CaptureTime = t
-	}
-	f.DateRead = true
-}
-
 // Metadata reads use detached records so they never hold the queue mutex.
 func applyResolvedDate(f *File, resolved File) {
 	if f.DateSource == dateManual {
@@ -85,35 +66,36 @@ func applyResolvedDate(f *File, resolved File) {
 }
 func (s *Service) prepareDates(ctx context.Context, ids []string) error {
 	for _, id := range ids {
-		if err := ctx.Err(); err != nil {
-			return importerr.Wrap(importerr.MetadataRead, err)
-		}
-		s.mu.Lock()
-		f := s.state.Files[id]
-		if f == nil || f.DateRead || !capturedate.Eligible(f.Path) || (f.Status != "pending" && f.Status != "error") {
+		for {
+			s.mu.Lock()
+			f := s.state.Files[id]
+			pending := f != nil && metadataPending(f)
+			var next time.Time
+			if f != nil {
+				next = f.MetadataNext
+			}
 			s.mu.Unlock()
-			continue
-		}
-		snapshot := *f
-		s.mu.Unlock()
-		path, err := safePath(s.input, snapshot.Path)
-		if err != nil {
-			return err
-		}
-		s.resolveDate(&snapshot, path)
-		if err = ctx.Err(); err != nil {
-			return importerr.Wrap(importerr.MetadataRead, err)
-		}
-		s.mu.Lock()
-		f = s.state.Files[id]
-		if f == nil || f.Size != snapshot.Size || !f.Modified.Equal(snapshot.Modified) || (f.Status != "pending" && f.Status != "error") {
+			if !pending {
+				break
+			}
+			if wait := next.Sub(s.now()); wait > 0 {
+				timer := time.NewTimer(wait)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return ctx.Err()
+				case <-timer.C:
+				}
+			}
+			s.mu.Lock()
+			if current := s.state.Files[id]; current != nil && current.MetadataNext.Equal(next) {
+				current.MetadataNext = time.Time{}
+			}
 			s.mu.Unlock()
-			return importerr.New(importerr.SourceChanged, "arquivo mudou durante a leitura de metadados; revise novamente")
+			if err := s.checkMetadata(ctx, id); err != nil {
+				return err
+			}
 		}
-		if !f.DateRead {
-			applyResolvedDate(f, snapshot)
-		}
-		s.mu.Unlock()
 	}
 	return nil
 }

@@ -2,10 +2,9 @@ package web
 
 import (
 	"context"
-	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -83,7 +82,11 @@ func (s *Service) scan() error {
 				old.Modified = st.ModTime()
 				old.MetadataRead = false
 				old.DateRead = false
-				old.Model = ""
+				old.MetadataVersion++
+				old.MetadataAttempts = 0
+				old.MetadataNext = time.Time{}
+				old.MetadataErrors = nil
+				s.enrollMetadata(old)
 				old.Status = "unstable"
 			}
 			if obs.Count < s.checks && old.Status == "pending" {
@@ -100,6 +103,7 @@ func (s *Service) scan() error {
 		}
 		date, source := automaticDate(rel, st.ModTime())
 		f := &File{ID: newID(), Path: rel, Size: st.Size(), Modified: st.ModTime(), FirstSeen: s.now(), Date: date, DateSource: source, Kind: kind(path), Status: "pending"}
+		s.enrollMetadata(f)
 		s.state.Files[f.ID] = f
 		return nil
 	})
@@ -111,26 +115,26 @@ func (s *Service) scan() error {
 			f.Status = "missing"
 		}
 	}
+	for _, f := range s.state.Files {
+		stem := strings.TrimSuffix(f.Path, filepath.Ext(f.Path))
+		f.PreviewDependency = ""
+		for _, ext := range []string{".LRF", ".LRV", ".lrf", ".lrv"} {
+			if found[stem+ext] {
+				o := s.observations[stem+ext]
+				f.PreviewDependency = fmt.Sprintf("%s:%d:%d", ext, o.Size, o.Modified.UnixNano())
+				break
+			}
+		}
+	}
 	s.identify()
 	return s.save()
 }
 func metadata(ctx context.Context, path string) string {
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	b, e := exec.CommandContext(ctx, "exiftool", "-j", "-s", "-Model", "-CameraModelName", path).Output()
-	if e != nil {
+	m, err := capturedate.Inspect(ctx, path)
+	if err != nil {
 		return ""
 	}
-	var rows []map[string]any
-	if json.Unmarshal(b, &rows) != nil || len(rows) == 0 {
-		return ""
-	}
-	for _, key := range []string{"Model", "CameraModelName"} {
-		if v, ok := rows[0][key].(string); ok && component(strings.TrimSpace(v)) == nil {
-			return strings.TrimSpace(v)
-		}
-	}
-	return ""
+	return m.Model
 }
 
 var dji360Name = regexp.MustCompile(`(?i)^CAM_[0-9]{14}_[0-9]+_D\.(JPG|LRF|WAV|OSV)$`)
@@ -238,72 +242,63 @@ func (s *Service) identify() {
 // metadataOne runs outside the state lock so slow media never blocks HTTP requests.
 func (s *Service) metadataOne(ctx context.Context) {
 	s.mu.Lock()
-	var snapshot File
+	id := ""
 	for _, f := range s.state.Files {
-		if (f.Status == "pending" || f.Status == "error") && (!f.MetadataRead || (capturedate.Eligible(f.Path) && !f.DateRead)) {
-			snapshot = *f
+		if metadataPending(f) && !f.MetadataNext.After(s.now()) {
+			id = f.ID
 			break
 		}
 	}
 	s.mu.Unlock()
-	if snapshot.ID == "" {
-		return
+	if id != "" {
+		_ = s.checkMetadata(ctx, id)
 	}
-	full, e := safePath(s.input, snapshot.Path)
-	if e != nil {
-		return
-	}
-	model := snapshot.Model
-	if !snapshot.MetadataRead {
-		model = metadata(ctx, full)
-	}
-	s.resolveDate(&snapshot, full)
-	if ctx.Err() != nil {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	f := s.state.Files[snapshot.ID]
-	if f == nil || !f.Modified.Equal(snapshot.Modified) || f.Size != snapshot.Size || (f.Status != "pending" && f.Status != "error") {
-		return
-	}
-	if !f.MetadataRead {
-		f.Model = model
-		f.MetadataRead = true
-	}
-	if !f.DateRead {
-		applyResolvedDate(f, snapshot)
-	}
-	s.identify()
-	_ = s.save()
 }
-
-// refresh invalidates derived data, never user choices, deadlines or move journals.
-// Metadata extraction stays in the background; fallback rules apply immediately.
-func (s *Service) refresh() error {
+func (s *Service) refresh() error { return s.refreshMode("all") }
+func (s *Service) refreshMode(mode string) error {
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.scan(); err != nil {
-		return err
+	if mode != "metadata" {
+		if err := s.scan(); err != nil {
+			return err
+		}
+	}
+	if mode == "new" {
+		return nil
+	}
+	active := false
+	for _, f := range s.state.Files {
+		if metadataPending(f) && f.MetadataCycle == s.state.MetadataCycle {
+			active = true
+			break
+		}
+	}
+	if !active {
+		s.state.MetadataCycle++
 	}
 	for _, f := range s.state.Files {
-		if f.Status == "done" || f.Status == "queued" || f.Status == "moving" {
+		if f.Status != "pending" && f.Status != "error" && f.Status != "unstable" {
 			continue
 		}
-		f.Model = ""
+		if !metadataPending(f) {
+			f.MetadataRead = false
+			f.DateRead = false
+			f.MetadataVersion++
+			f.MetadataAttempts = 0
+			f.MetadataNext = time.Time{}
+			f.MetadataErrors = nil
+		}
 		f.MetadataRead = false
 		f.DateRead = false
-		f.AssociationCamera = ""
-		if f.Status == "pending" || f.Status == "unstable" || f.Status == "error" {
-			f.Error = ""
-			if f.Status == "error" {
-				f.Status = "unstable"
-				if o := s.observations[f.Path]; o.Count >= s.checks && o.Size > 0 {
-					f.Status = "pending"
-				}
-			}
+		f.MetadataCycle = s.state.MetadataCycle
+		if mode == "all" && s.now().Sub(s.lastFullRefresh) > 2*time.Second {
+			f.PreviewGeneration++
 		}
 	}
-	s.identify()
+	if mode == "all" {
+		s.lastFullRefresh = s.now()
+	}
 	return s.save()
 }

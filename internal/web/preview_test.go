@@ -2,7 +2,6 @@ package web
 
 import (
 	"bytes"
-	"fmt"
 	"image"
 	"image/jpeg"
 	"net/http/httptest"
@@ -56,6 +55,15 @@ func TestPreviewGenerationAndMoveCache(t *testing.T) {
 			if original, err := os.ReadFile(filepath.Join(s.input, f.Path)); err != nil || string(original) != "original media content" {
 				t.Fatal("source changed", err)
 			}
+			reopened, err := Open(s.input, s.media, s.data, time.Second, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cached := httptest.NewRecorder()
+			reopened.Handler().ServeHTTP(cached, httptest.NewRequest("GET", "/api/preview/"+f.ID+"?v="+previewKey(f), nil))
+			if cached.Code != 200 || cached.Header().Get("Cache-Control") != "private, max-age=31536000, immutable" {
+				t.Fatal("cache lost across restart", cached.Code, cached.Header())
+			}
 			f.Status = "moving"
 			if err := os.Remove(filepath.Join(s.input, f.Path)); err != nil {
 				t.Fatal(err)
@@ -93,7 +101,7 @@ func TestPreviewRejectsSymlinks(t *testing.T) {
 				if err := os.MkdirAll(cache, 0750); err != nil {
 					t.Fatal(err)
 				}
-				path = filepath.Join(cache, fmt.Sprintf("%s-%d.jpg", f.ID, f.Modified.UnixNano()))
+				path = filepath.Join(cache, previewKey(f)+".jpg")
 			}
 			if err := os.Symlink(outside, path); err != nil {
 				t.Fatal(err)

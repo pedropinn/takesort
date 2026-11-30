@@ -2,6 +2,8 @@ let progressBusy = false, lastProgress = null, progressSource = null, listDirty 
 const progressStages = {queued: "Na fila", preparing: "Preparando", copying: "Copiando", metadata: "Atualizando metadados", verifying: "Verificando", finalizing: "Finalizando", recovering: "Recuperando importação"};
 function renderProgress(p) {
   if(lastProgress && p.revision!==lastProgress.revision) listDirty=true;
+  const meta=p.metadata;
+  if(meta){$("metadata-progress").hidden=!meta.active;$("metadata-status").textContent=`Verificando metadados — ${meta.done} de ${meta.total} arquivos${meta.failed?` · ${meta.failed} indisponíveis`:""}`;$("metadata-bar").max=meta.total||1;$("metadata-bar").value=meta.done;}
   lastProgress = p; $("import-progress").hidden = !p.visible;
   if (!p.visible) return;
   const errors = p.failed.count + p.discardFailures;

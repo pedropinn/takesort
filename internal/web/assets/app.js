@@ -16,7 +16,10 @@ function el(tag, text, cls) {
 function formatSize(bytes) {
  const gb=bytes>=1024**3;return `${new Intl.NumberFormat("pt-BR",{minimumFractionDigits:1,maximumFractionDigits:1}).format(bytes/(gb?1024**3:1024**2))} ${gb?"GB":"MB"}`;
 }
-function previewKey(file) { return `${file.id}:${file.modified}`; }
+const previewNodes = new WeakMap();
+const previewObserver = new IntersectionObserver(entries => {for (const item of entries) {if (!item.isIntersecting) continue; previewObserver.unobserve(item.target);const entry=previewNodes.get(item.target);if(entry){previewQueue.push(entry);pumpPreviews();}}},{rootMargin:"100px"});
+function previewKey(file) { return file.previewKey || `${file.id}:${file.modified}`; }
+function cameraLabel(file) {return (!file.metadataRead || (!file.dateRead && ["photos","videos","proxy"].includes(file.kind))) ? (file.camera ? `${file.camera} · Verificando metadados…` : "Verificando metadados…") : file.camera || "Câmera não identificada";}
 function previewFor(file) {
   const key = previewKey(file);
   if (previews.has(key)) return previews.get(key).node;
@@ -27,7 +30,7 @@ function previewFor(file) {
   }
   node.append(el("small", "Carregando miniatura…"));
   const entry = {key, id: file.id, node};
-  previews.set(key, entry); previewQueue.push(entry); pumpPreviews();
+  previews.set(key, entry); previewNodes.set(node, entry); previewObserver.observe(node);
   return node;
 }
 function pumpPreviews() {
@@ -42,10 +45,10 @@ function pumpPreviews() {
       previewActive--; pumpPreviews();
     }
     image.onload = () => finish(true); image.onerror = () => finish(false);
-    image.src = `/api/preview/${entry.id}?v=${encodeURIComponent(entry.key)}&refresh=${previewGeneration}`;
+    image.src = `/api/preview/${entry.id}?v=${encodeURIComponent(entry.key)}`;
   }
 }
-function resetPreviews() { previewGeneration++; previews.clear(); previewQueue = []; }
+function resetPreviews() { previewObserver.disconnect(); previewGeneration++; previews.clear(); previewQueue = []; }
 async function api(path, body) {
   const response = await fetch(`/api/${path}`, body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : (path === "files" ? {signal: AbortSignal.timeout(15000)} : {}));
   if (!response.ok) throw Error(await response.text());
@@ -123,7 +126,7 @@ function render() {
   const root = $("files"); root.replaceChildren(); selectionBoxes = [];
   const files = Object.values(state.files).filter(f => f.status !== "done").sort((a, b) => a.date.localeCompare(b.date) || a.path.localeCompare(b.path));
   const previewKeys = new Set(files.map(previewKey));
-  for (const key of previews.keys()) if (!previewKeys.has(key)) previews.delete(key);
+  for (const [key,entry] of previews) if (!previewKeys.has(key)) {previewObserver.unobserve(entry.node);previews.delete(key);}
   selectionBox(files.filter(f => f.kind !== "unknown"), $("select-all"));
   const days = {};
   for (const file of files) (days[file.date] ??= []).push(file);
@@ -150,7 +153,7 @@ function render() {
     heading.append(dayLabel, toggle);
     head.append(heading, el("span", `${list.length} arquivos`, "hint")); article.append(head, content);
     const groups = {};
-    for (const file of list) (groups[`${file.camera || "Câmera não identificada"} · ${file.kind}`] ??= []).push(file);
+    for (const file of list) (groups[`${cameraLabel(file)} · ${file.kind}`] ??= []).push(file);
     for (const [name, group] of Object.entries(groups)) {
       const title = el("label", undefined, "group");
       title.append(selectionBox(group), el("strong", `${name} (${group.length})`)); content.append(title);
@@ -162,6 +165,7 @@ function render() {
         const remaining = Math.max(0, Math.ceil((new Date(file.firstSeen).getTime() + 30 * 86400000 - Date.now()) / 86400000));
         card.append(el("small", `${remaining} dias até importação padrão · ${file.cameraSource || "sem identificação"}`));
         if (file.conflict) card.append(el("p", "Câmeras divergentes na associação", "error"));
+        if(file.metadataErrors?.length)card.append(el("small",file.metadataRead ? `Metadados indisponíveis: ${file.metadataErrors[0].description}` : "Falha na leitura; nova tentativa de metadados pendente."));
         if (file.error) card.append(el("p", file.error, "error"));
         grid.append(card);
       }
@@ -312,9 +316,13 @@ action("confirm", async () => {
   try { await api("import", planned); pollProgress(); selected.clear(); dialog.close(); report("Importação na fila. O andamento aparece nos arquivos.", false); await load(); }
   finally { $("confirm").disabled = false; }
 });
-action("refresh", async () => {
-  $("refresh").disabled = true; invalidate(); ++loadVersion;
-  try { report("Reexaminando arquivos e identificação…", false); await api("refresh", {}); resetPreviews(); await load(); if (!loadError) report("Lista atualizada. Os metadados serão relidos em segundo plano.", false); }
-  finally { $("refresh").disabled = false; }
+action("refresh",()=>{$("refresh-error").textContent="";$("refresh-dialog").showModal();});
+action("cancel-refresh",()=>$("refresh-dialog").close());
+action("confirm-refresh",async()=>{
+ const mode=document.querySelector('input[name="refresh-mode"]:checked').value;
+ $("confirm-refresh").disabled=true;invalidate();++loadVersion;
+ try{await api("refresh",{mode});if(mode==="all")resetPreviews();await load();$("refresh-dialog").close();}
+ catch(error){$("refresh-error").textContent=error.message;}finally{$("confirm-refresh").disabled=false;}
 });
+$("refresh-dialog").addEventListener("close",()=>$("refresh").focus());
 load(true).catch(report);

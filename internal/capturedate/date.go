@@ -54,22 +54,46 @@ func FromName(path string) (time.Time, bool) {
 	t, e := time.ParseInLocation("20060102150405", m[1], Location())
 	return t, e == nil
 }
-func Read(ctx context.Context, path string) (time.Time, string, error) {
+
+type Metadata struct {
+	Date     time.Time
+	Model    string
+	FileType string
+}
+
+func Inspect(ctx context.Context, path string) (Metadata, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	b, e := exec.CommandContext(ctx, "exiftool", "-j", "-G1", "-s", "-api", "QuickTimeUTC=1", "-DateTimeOriginal", "-CreateDate", "-CreationDate", "-OffsetTimeOriginal", "-FileType", path).Output()
+	b, e := exec.CommandContext(ctx, "exiftool", "-j", "-G1", "-s", "-api", "QuickTimeUTC=1", "-DateTimeOriginal", "-CreateDate", "-CreationDate", "-OffsetTimeOriginal", "-FileType", "-Model", "-CameraModelName", path).Output()
 	if e != nil {
 		if ctx.Err() != nil {
 			e = ctx.Err()
 		}
-		return time.Time{}, "", importerr.Wrap(importerr.MetadataRead, e)
+		return Metadata{}, importerr.Wrap(importerr.MetadataRead, e)
 	}
 	var rows []map[string]any
 	if e = json.Unmarshal(b, &rows); e != nil || len(rows) == 0 {
-		return time.Time{}, "", importerr.New(importerr.MetadataInvalid, "metadados inválidos")
+		return Metadata{}, importerr.New(importerr.MetadataInvalid, "metadados inválidos")
 	}
 	row := rows[0]
 	typ, _ := row["File:FileType"].(string)
+	result := Metadata{FileType: typ}
+	for _, key := range []string{"IFD0:Model", "Model", "CameraModelName", "ExifIFD:CameraModelName", "XMP-tiff:Model"} {
+		if v, ok := row[key].(string); ok && strings.TrimSpace(v) != "" {
+			result.Model = strings.TrimSpace(v)
+			break
+		}
+	}
+	if result.Model == "" {
+		for key, value := range row {
+			if strings.HasSuffix(key, ":Model") || strings.HasSuffix(key, ":CameraModelName") {
+				if v, ok := value.(string); ok && strings.TrimSpace(v) != "" {
+					result.Model = strings.TrimSpace(v)
+					break
+				}
+			}
+		}
+	}
 	for _, key := range []string{"ExifIFD:DateTimeOriginal", "XMP-exif:DateTimeOriginal", "Keys:CreationDate", "ExifIFD:CreateDate", "XMP-xmp:CreateDate", "QuickTime:CreateDate"} {
 		value, _ := row[key].(string)
 		if strings.HasPrefix(key, "ExifIFD:") && len(value) == 19 {
@@ -78,10 +102,15 @@ func Read(ctx context.Context, path string) (time.Time, string, error) {
 			}
 		}
 		if t, ok := Parse(value); ok {
-			return t, typ, nil
+			result.Date = t
+			return result, nil
 		}
 	}
-	return time.Time{}, typ, nil
+	return result, nil
+}
+func Read(ctx context.Context, path string) (time.Time, string, error) {
+	m, err := Inspect(ctx, path)
+	return m.Date, m.FileType, err
 }
 func Resolve(ctx context.Context, path string, modified time.Time) (time.Time, string) {
 	if Eligible(path) {

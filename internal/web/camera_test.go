@@ -174,7 +174,7 @@ func TestOQ001RefreshRereadsRawMetadata(t *testing.T) {
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, r)
-	if w.Code != 200 || f.Camera != "DJI 360" || f.Model != "" || f.MetadataRead || f.AssociationCamera != "" {
+	if w.Code != 200 || f.Camera != "DJI 360" || f.Model != "OQ001" || f.MetadataRead || f.AssociationCamera != "OQ001" {
 		t.Fatal(w.Code, f)
 	}
 	s.metadataOne(context.Background())

@@ -1,27 +1,20 @@
 package web
 
 import (
-	"context"
 	"embed"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"github.com/pinn/takesort/internal/capturedate"
 	"github.com/pinn/takesort/internal/importerr"
 	"io"
 	"io/fs"
 	"net/http"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 )
 
 //go:embed assets/*
 var assets embed.FS
-var previewMu sync.Mutex
 
 func importHTTPError(w http.ResponseWriter, err error, status int) {
 	details := importerr.Details(err)
@@ -102,25 +95,25 @@ func (s *Service) Handler() http.Handler {
 		jsonReply(w, map[string]bool{"ok": true})
 	})
 	mux.HandleFunc("POST /api/refresh", func(w http.ResponseWriter, r *http.Request) {
-		if err := s.refresh(); err != nil {
-			importHTTPError(w, err, http.StatusInternalServerError)
-			return
-		}
-		previewMu.Lock()
-		entries, err := os.ReadDir(filepath.Join(s.data, "previews"))
-		if err == nil {
-			for _, entry := range entries {
-				if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".jpg") {
-					err = os.Remove(filepath.Join(s.data, "previews", entry.Name()))
-					if err != nil {
-						break
-					}
-				}
+		mode := "all"
+		if r.ContentLength != 0 {
+			var q struct {
+				Mode string `json:"mode"`
+			}
+			if err := decode(w, r, &q); err != nil {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			if q.Mode != "" {
+				mode = q.Mode
 			}
 		}
-		previewMu.Unlock()
-		if err != nil && !os.IsNotExist(err) {
-			importHTTPError(w, err, http.StatusInternalServerError)
+		if mode != "new" && mode != "metadata" && mode != "all" {
+			http.Error(w, "modo de atualização inválido", 400)
+			return
+		}
+		if err := s.refreshMode(mode); err != nil {
+			importHTTPError(w, err, 500)
 			return
 		}
 		jsonReply(w, map[string]bool{"ok": true})
@@ -269,81 +262,4 @@ func (s *Service) planHandler(confirm bool) http.HandlerFunc {
 		}
 		jsonReply(w, p)
 	}
-}
-func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	f := s.state.Files[r.PathValue("id")]
-	if f == nil {
-		s.mu.Unlock()
-		http.NotFound(w, r)
-		return
-	}
-	file := *f
-	s.mu.Unlock()
-	source, e := safePath(s.input, file.Path)
-	if e != nil {
-		http.Error(w, "preview indisponível", http.StatusNotFound)
-		return
-	}
-	// Only one generator runs at once, with a short request deadline.
-	previewMu.Lock()
-	defer previewMu.Unlock()
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-	defer cancel()
-	cache := filepath.Join(s.data, "previews")
-	if e = os.MkdirAll(cache, 0750); e != nil {
-		importHTTPError(w, e, http.StatusInternalServerError)
-		return
-	}
-	dest := filepath.Join(cache, fmt.Sprintf("%s-%d.jpg", file.ID, file.Modified.UnixNano()))
-	if _, err := safePath(s.data, filepath.Join("previews", filepath.Base(dest))); err != nil {
-		http.Error(w, "miniatura indisponível", http.StatusNotFound)
-		return
-	}
-	if _, e = os.Stat(dest); os.IsNotExist(e) {
-		// A file may have entered the move queue while this request waited.
-		s.mu.Lock()
-		current := s.state.Files[file.ID]
-		canGenerate := current != nil && current.Modified.Equal(file.Modified) && (current.Status == "pending" || current.Status == "error" || current.Status == "queued")
-		s.mu.Unlock()
-		if !canGenerate {
-			http.Error(w, "miniatura indisponível", http.StatusNotFound)
-			return
-		}
-		entries, _ := os.ReadDir(cache)
-		if len(entries) >= 256 {
-			for _, entry := range entries {
-				_ = os.Remove(filepath.Join(cache, entry.Name()))
-			}
-		}
-		ext := strings.ToLower(filepath.Ext(source))
-		if ext == ".arw" || ext == ".dng" {
-			b, err := exec.CommandContext(ctx, "exiftool", "-b", "-PreviewImage", source).Output()
-			if err == nil && len(b) > 0 {
-				e = os.WriteFile(dest, b, 0640)
-			} else {
-				e = errors.New("sem JPEG incorporado")
-			}
-		} else {
-			// Prefer an exact-basename camera proxy without modifying it.
-			stem := strings.TrimSuffix(source, filepath.Ext(source))
-			for _, ext := range []string{".LRF", ".LRV", ".lrf", ".lrv"} {
-				candidate := stem + ext
-				rel, _ := filepath.Rel(s.input, candidate)
-				if p, err := safePath(s.input, rel); err == nil {
-					if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
-						source = p
-						break
-					}
-				}
-			}
-			e = exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-threads", "1", "-i", source, "-frames:v", "1", "-threads", "1", "-vf", "scale=480:320:force_original_aspect_ratio=decrease", "-y", dest).Run()
-		}
-		if e != nil {
-			_ = os.Remove(dest)
-			http.Error(w, "miniatura indisponível", http.StatusNotFound)
-			return
-		}
-	}
-	http.ServeFile(w, r, dest)
 }

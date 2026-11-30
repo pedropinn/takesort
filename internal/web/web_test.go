@@ -133,6 +133,10 @@ func TestDeadlinePersistsAndImportsDefault(t *testing.T) {
 	for range s2.state.Files {
 		s2.metadataOne(context.Background())
 	}
+	s2.now = func() time.Time { return now.Add(30*24*time.Hour + 3*time.Second) }
+	for range s2.state.Files {
+		s2.metadataOne(context.Background())
+	}
 	runWork(t, s2)
 	if s2.state.Files[a.ID].Destination != "2026/2026-04-04/A.OSV" || s2.state.Files[unknown.ID].Status != "pending" {
 		t.Fatal(s2.state)
@@ -465,7 +469,7 @@ func TestRefreshRebuildsDerivedState(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	if f.Camera != "DJI 360" || f.Error != "" || f.Status != "pending" || f.MetadataRead || f.Model != "" || !f.FirstSeen.Equal(first) {
+	if f.Camera != "Obsolete metadata" || f.Error != "old link failure" || f.Status != "error" || f.MetadataRead || f.Model != "Obsolete metadata" || !f.FirstSeen.Equal(first) {
 		t.Fatal(f)
 	}
 	if f.Destination != "old/proxy.mp4" || f.Digest != "journal hash" {
@@ -480,14 +484,14 @@ func TestRefreshRebuildsDerivedState(t *testing.T) {
 	if done.Model != "Archived camera" || done.Status != "done" {
 		t.Fatal("completed file changed")
 	}
-	if _, e := os.Stat(filepath.Join(cache, "old.jpg")); !os.IsNotExist(e) {
-		t.Fatal("preview cache retained")
+	if _, e := os.Stat(filepath.Join(cache, "old.jpg")); e != nil {
+		t.Fatal("cache should age out incrementally", e)
 	}
 	reopened, e := Open(s.input, s.media, s.data, time.Second, 1)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if reopened.state.Files[f.ID].Camera != "DJI 360" {
+	if reopened.state.Files[f.ID].Camera != "Obsolete metadata" {
 		t.Fatal("refresh was not persisted")
 	}
 }

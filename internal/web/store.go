@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,6 +21,15 @@ import (
 )
 
 type File struct {
+	PreviewKey        string             `json:"previewKey"`
+	PreviewDependency string             `json:"previewDependency,omitempty"`
+	MetadataAttempts  int                `json:"metadataAttempts"`
+	MetadataNext      time.Time          `json:"metadataNext,omitempty"`
+	MetadataErrors    []importerr.Detail `json:"metadataErrors,omitempty"`
+	MetadataVersion   uint64             `json:"metadataVersion"`
+	MetadataCycle     uint64             `json:"metadataCycle"`
+	PreviewGeneration uint64             `json:"previewGeneration"`
+
 	ErrorDetails      []importerr.Detail `json:"errorDetails,omitempty"`
 	WarningDetails    []importerr.Detail `json:"warningDetails,omitempty"`
 	CaptureTime       time.Time          `json:"captureTime,omitempty"`
@@ -73,6 +83,7 @@ type Notification struct {
 	Read    bool               `json:"read"`
 }
 type State struct {
+	MetadataCycle uint64           `json:"metadataCycle"`
 	ImportSession *ImportSession   `json:"importSession,omitempty"`
 	Notifications []Notification   `json:"notifications"`
 	Files         map[string]*File `json:"files"`
@@ -84,6 +95,10 @@ type observation struct {
 	Count    int
 }
 type Service struct {
+	metadataMu         sync.Mutex
+	refreshMu          sync.Mutex
+	lastFullRefresh    time.Time
+	previewLimit       int64
 	hubRunning         bool
 	progressMu         sync.Mutex
 	progressCounter    *atomic.Int64
@@ -132,6 +147,14 @@ func Open(input, media, data string, interval time.Duration, checks int) (*Servi
 	if inside(s.input, s.media) || inside(s.media, s.input) || inside(s.data, s.input) || inside(s.input, s.data) || inside(s.data, s.media) || inside(s.media, s.data) {
 		return nil, errors.New("entrada, destino e estado precisam ser diretórios separados, sem sobreposição")
 	}
+	s.previewLimit = 512 << 20
+	if v := os.Getenv("TAKESORT_PREVIEW_CACHE_BYTES"); v != "" {
+		limit, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || limit <= 0 {
+			return nil, fmt.Errorf("TAKESORT_PREVIEW_CACHE_BYTES inválido")
+		}
+		s.previewLimit = limit
+	}
 	s.state.Files = map[string]*File{}
 	b, e := os.ReadFile(filepath.Join(s.data, "state.json"))
 	if e == nil {
@@ -143,6 +166,11 @@ func Open(input, media, data string, interval time.Duration, checks int) (*Servi
 		}
 	} else if !os.IsNotExist(e) {
 		return nil, e
+	}
+	for _, f := range s.state.Files {
+		if metadataPending(f) && f.MetadataCycle == 0 {
+			s.enrollMetadata(f)
+		}
 	}
 	active := []string{}
 	for id, f := range s.state.Files {
@@ -212,6 +240,9 @@ func safePath(root, relative string) (string, error) {
 }
 func (s *Service) save() (result error) {
 	defer func() { result = importerr.Wrap(importerr.StatePersist, result) }()
+	for _, f := range s.state.Files {
+		f.PreviewKey = previewKey(f)
+	}
 	b, e := json.Marshal(s.state)
 	if e != nil {
 		return e

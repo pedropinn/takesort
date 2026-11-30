@@ -34,20 +34,27 @@ type CurrentProgress struct {
 	Bytes int64  `json:"bytes"`
 	Total int64  `json:"total"`
 }
+type MetadataProgress struct {
+	Total  int  `json:"total"`
+	Done   int  `json:"done"`
+	Failed int  `json:"failed"`
+	Active bool `json:"active"`
+}
 type ImportProgress struct {
-	FailuresRevision uint64          `json:"failuresRevision"`
-	Revision         uint64          `json:"revision"`
-	ID               string          `json:"id"`
-	Visible          bool            `json:"visible"`
-	Active           bool            `json:"active"`
-	Total            ProgressAmount  `json:"total"`
-	Done             ProgressAmount  `json:"done"`
-	Remaining        ProgressAmount  `json:"remaining"`
-	Failed           ProgressAmount  `json:"failed"`
-	Discards         ProgressAmount  `json:"discards"`
-	Discarded        ProgressAmount  `json:"discarded"`
-	DiscardFailures  int             `json:"discardFailures"`
-	Current          CurrentProgress `json:"current"`
+	Metadata         MetadataProgress `json:"metadata"`
+	FailuresRevision uint64           `json:"failuresRevision"`
+	Revision         uint64           `json:"revision"`
+	ID               string           `json:"id"`
+	Visible          bool             `json:"visible"`
+	Active           bool             `json:"active"`
+	Total            ProgressAmount   `json:"total"`
+	Done             ProgressAmount   `json:"done"`
+	Remaining        ProgressAmount   `json:"remaining"`
+	Failed           ProgressAmount   `json:"failed"`
+	Discards         ProgressAmount   `json:"discards"`
+	Discarded        ProgressAmount   `json:"discarded"`
+	DiscardFailures  int              `json:"discardFailures"`
+	Current          CurrentProgress  `json:"current"`
 }
 
 func sessionActive(session *ImportSession) bool {
@@ -141,6 +148,18 @@ func (s *Service) refreshProgress() {
 			amount.Bytes += e.Size
 		}
 	}
+	for _, f := range s.state.Files {
+		if f.MetadataCycle == s.state.MetadataCycle && f.MetadataCycle > 0 {
+			view.Metadata.Total++
+			if !metadataPending(f) {
+				view.Metadata.Done++
+				if len(f.MetadataErrors) > 0 {
+					view.Metadata.Failed++
+				}
+			}
+		}
+	}
+	view.Metadata.Active = view.Metadata.Total > view.Metadata.Done
 	s.progressMu.Lock()
 	defer s.progressMu.Unlock()
 	if view.Active && s.progressView.ID == view.ID {

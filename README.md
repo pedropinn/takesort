@@ -84,7 +84,10 @@ Em ambos os casos verifica SHA-256 e só remove
 a origem após publicar o destino sem sobrescrita. Entre volumes é necessário
 espaço para a cópia; a verificação faz leitura dos arquivos.
 
-Miniaturas são geradas sob demanda, uma por vez, com cache limitado a 256 arquivos.
+Miniaturas são geradas sob demanda, uma por vez, e mantidas em cache persistente
+em /state/previews. O limite padrão é 512 MiB, configurável por
+TAKESORT_PREVIEW_CACHE_BYTES. Ao atingir o limite, somente as menos usadas são
+removidas, sem esvaziar todo o cache.
 Proxies de mesmo nome e JPEGs incorporados em RAW são aproveitados quando disponíveis.
 Nem todo formato OSV/RAW pode ter miniatura; isso não impede organizar o original.
 Não há transcodificação dos originais nem player esférico.
@@ -125,11 +128,26 @@ erro, sem repetição automática. Se a origem já tiver sido removida, o destin
 verificado é preservado e a importação é concluída. Registros antigos sem esse
 jornal exigem verificação antes de limpar resíduos.
 
-O botão **Atualizar** reexamina a entrada, invalida a identificação derivada e o
-cache de previews e permite revisar novamente falhas anteriores. Os metadados
-são relidos em segundo plano. Datas corrigidas, câmeras manuais, associações,
-nomes dos dias, prazo de 30 dias e registros de movimentação são preservados;
-importações em andamento e arquivos já concluídos não são reiniciados.
+O botão **Atualizar arquivos** abre três opções: **Atualizar novos arquivos**
+(descoberta, preservando o cache existente), **Atualizar só metadados** (câmera e
+data, preservando previews e correções manuais) e **Atualizar tudo** (descoberta,
+metadados e invalidação dos previews, regenerados quando visíveis). A API aceita
+POST /api/refresh com mode new, metadata ou all; sem modo, equivale a all.
+Importações em andamento e arquivos concluídos são preservados.
+
+Câmera e data são lidas numa chamada ao ExifTool por tentativa, fora do bloqueio
+da fila. Enquanto isso, a tela indica **Verificando metadados…** e mostra uma
+barra por SSE, ocultada ao terminar. Erros técnicos são repetidos uma vez após
+2 segundos; depois o resultado fica indisponível com diagnóstico tipado. Ausência
+de uma tag numa leitura válida não causa repetição. O estado e as tentativas
+sobrevivem a F5/reinícios; atualizar metadados reinicia resultados concluídos.
+Uma câmera já conhecida é mantida visível durante a releitura.
+
+Previews só são solicitados quando ficam visíveis, incluindo após expandir o dia.
+URLs versionadas por original, proxy e geração aceitam cache privado do navegador.
+O cache em disco serve acessos repetidos sem executar ExifTool/FFmpeg. Resultados
+indisponíveis ficam memorizados por 15 minutos; Atualizar tudo permite tentar
+novamente. Escritas são temporárias e revalidadas antes de publicação.
 
 ## Importar custom
 
