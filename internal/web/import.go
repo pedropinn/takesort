@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pinn/takesort/internal/capturedate"
 	"github.com/pinn/takesort/internal/classifier"
 	"github.com/pinn/takesort/internal/mover"
 )
@@ -42,13 +43,6 @@ func (s *Service) plan(o Options) ([]PlanItem, error) {
 	for _, v := range o.Descriptions {
 		if e := component(strings.TrimSpace(v)); e != nil {
 			return nil, importerr.Wrap(importerr.InvalidOptions, e)
-		}
-	}
-	for _, id := range o.IDs {
-		if f := s.state.Files[id]; f != nil && (f.Status == "pending" || f.Status == "error") {
-			if path, e := safePath(s.input, f.Path); e == nil {
-				s.resolveDate(f, path)
-			}
 		}
 	}
 	firstDay, err := s.customFirstDay(o)
@@ -416,7 +410,7 @@ func (s *Service) work() error {
 	}
 	ids := []string{}
 	for _, f := range s.state.Files {
-		if f.Status == "pending" && f.Kind != "unknown" && !f.Conflict && !s.now().Before(f.FirstSeen.Add(30*24*time.Hour)) {
+		if (!capturedate.Eligible(f.Path) || f.DateRead) && f.Status == "pending" && f.Kind != "unknown" && !f.Conflict && !s.now().Before(f.FirstSeen.Add(30*24*time.Hour)) {
 			ids = append(ids, f.ID)
 		}
 	}

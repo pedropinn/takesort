@@ -219,6 +219,10 @@ func (s *Service) planHandler(confirm bool) http.HandlerFunc {
 			importHTTPError(w, e, http.StatusBadRequest)
 			return
 		}
+		if err := s.prepareDates(r.Context(), o.IDs); err != nil {
+			importHTTPError(w, err, http.StatusConflict)
+			return
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		p, e := s.plan(o)

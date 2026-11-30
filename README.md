@@ -248,3 +248,10 @@ comparação não mede cópia de mídia nem atribui o consumo do importador à i
 
 Tamanhos comuns usam MB abaixo de 1024 MB e GB a partir desse limite. A barra
 global usa sempre GB, com uma casa decimal. O daemon separado continua sem painel.
+
+A descoberta de arquivos não executa ExifTool enquanto bloqueia a fila. Datas e
+câmeras são lidas em segundo plano, fora do mutex, e as datas da seleção são
+confirmadas antes da revisão/importação, também fora do bloqueio. A importação por
+prazo aguarda essa leitura. Recarregar a página exibe Carregando arquivos até a
+primeira resposta; falhas temporárias de leitura são repetidas com intervalo
+progressivo de 3 a 30 segundos, sem reintroduzir polling contínuo da lista.

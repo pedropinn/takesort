@@ -40,11 +40,15 @@ function connectProgress(){
  if(document.hidden){progressSource?.close();progressSource=null;return;}
  if(progressSource)return;
  progressSource=new EventSource("/api/import-progress/events");
+ progressSource.onopen=()=>{if(!filesLoaded || loadError)listDirty=true;};
  progressSource.onmessage=event=>{try{$("progress-connection").hidden=true;renderProgress(JSON.parse(event.data));}catch(error){$("progress-connection").hidden=false;}};
  progressSource.onerror=()=>{$("import-progress").hidden=false;$("progress-connection").hidden=false;$("dismiss-progress").hidden=true;};
 }
 document.addEventListener("visibilitychange",connectProgress);
-async function refreshChangedList(){if(!document.hidden&&listDirty&&!document.querySelector("dialog[open]")&&!document.querySelector("input:focus")&&Date.now()-lastListLoad>=2000){listDirty=false;lastListLoad=Date.now();await load();if(loadError)listDirty=true;}}
+async function refreshChangedList(){
+ const retry=loadRetryAt && Date.now()>=loadRetryAt;
+ if(!document.hidden && !filesLoading && (loadError ? retry : listDirty) && !document.querySelector("dialog[open]") && !document.querySelector("input:focus") && Date.now()-lastListLoad>=2000){listDirty=false;lastListLoad=Date.now();await load();}
+}
 setInterval(refreshChangedList,2000);
 async function loadFailures(){
  if(failuresBusy)return;failuresBusy=true;

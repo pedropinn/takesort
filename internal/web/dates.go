@@ -1,7 +1,9 @@
 package web
 
 import (
+	"context"
 	"github.com/pinn/takesort/internal/capturedate"
+	"github.com/pinn/takesort/internal/importerr"
 	"path/filepath"
 	"strings"
 	"time"
@@ -64,4 +66,54 @@ func (s *Service) resolveDate(f *File, path string) {
 		f.CaptureTime = t
 	}
 	f.DateRead = true
+}
+
+// Metadata reads use detached records so they never hold the queue mutex.
+func applyResolvedDate(f *File, resolved File) {
+	if f.DateSource == dateManual {
+		previous := resolved.CaptureTime
+		if resolved.DateSource == dateModtime {
+			previous = time.Time{}
+		}
+		f.CaptureTime = capturedate.Manual(f.Date, previous, f.Path)
+	} else {
+		f.Date = resolved.Date
+		f.DateSource = resolved.DateSource
+		f.CaptureTime = resolved.CaptureTime
+	}
+	f.DateRead = resolved.DateRead
+}
+func (s *Service) prepareDates(ctx context.Context, ids []string) error {
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return importerr.Wrap(importerr.MetadataRead, err)
+		}
+		s.mu.Lock()
+		f := s.state.Files[id]
+		if f == nil || f.DateRead || !capturedate.Eligible(f.Path) || (f.Status != "pending" && f.Status != "error") {
+			s.mu.Unlock()
+			continue
+		}
+		snapshot := *f
+		s.mu.Unlock()
+		path, err := safePath(s.input, snapshot.Path)
+		if err != nil {
+			return err
+		}
+		s.resolveDate(&snapshot, path)
+		if err = ctx.Err(); err != nil {
+			return importerr.Wrap(importerr.MetadataRead, err)
+		}
+		s.mu.Lock()
+		f = s.state.Files[id]
+		if f == nil || f.Size != snapshot.Size || !f.Modified.Equal(snapshot.Modified) || (f.Status != "pending" && f.Status != "error") {
+			s.mu.Unlock()
+			return importerr.New(importerr.SourceChanged, "arquivo mudou durante a leitura de metadados; revise novamente")
+		}
+		if !f.DateRead {
+			applyResolvedDate(f, snapshot)
+		}
+		s.mu.Unlock()
+	}
+	return nil
 }

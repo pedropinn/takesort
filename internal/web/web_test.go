@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"github.com/pinn/takesort/internal/classifier"
@@ -129,6 +130,9 @@ func TestDeadlinePersistsAndImportsDefault(t *testing.T) {
 		t.Fatal(e)
 	}
 	s2.now = func() time.Time { return now.Add(30 * 24 * time.Hour) }
+	for range s2.state.Files {
+		s2.metadataOne(context.Background())
+	}
 	runWork(t, s2)
 	if s2.state.Files[a.ID].Destination != "2026/2026-04-04/A.OSV" || s2.state.Files[unknown.ID].Status != "pending" {
 		t.Fatal(s2.state)

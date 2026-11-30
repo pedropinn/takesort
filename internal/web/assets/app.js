@@ -2,7 +2,7 @@ const statuses = {pending: "Aguardando revisão", unstable: "Aguardando cópia",
 const $ = id => document.getElementById(id);
 let state = {files: {}, options: {}}, selected = new Set(), descriptions = {}, mergedDescription = "", planned = null, loadVersion = 0, planVersion = 0;
 let selectionBoxes = [], importMode = "custom", defaultDescriptions = {};
-let filesLoaded = false, loadError = null;
+let filesLoaded = false, loadError = null, filesLoading = 0, loadRetryAt = 0, loadRetryDelay = 3000;
 const expandedDays = new Set();
 const previews = new Map();
 let previewQueue = [], previewActive = 0, previewGeneration = 0;
@@ -47,7 +47,7 @@ function pumpPreviews() {
 }
 function resetPreviews() { previewGeneration++; previews.clear(); previewQueue = []; }
 async function api(path, body) {
-  const response = await fetch(`/api/${path}`, body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {});
+  const response = await fetch(`/api/${path}`, body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : (path === "files" ? {signal: AbortSignal.timeout(15000)} : {}));
   if (!response.ok) throw Error(await response.text());
   return response.json();
 }
@@ -98,18 +98,20 @@ function options() {
 }
 async function load(initial = false) {
   const version = ++loadVersion;
-  let latest;
+  let latest; filesLoading++;
   try { latest = await api("files"); }
-  catch (error) { if (version === loadVersion) { loadError = error; report(error); } return; }
+  catch (error) { if (version === loadVersion) { loadError = error; loadRetryAt = Date.now() + loadRetryDelay; loadRetryDelay = Math.min(loadRetryDelay * 2, 30000); report(error); } return; }
+  finally { filesLoading--; }
   if (version !== loadVersion) return;
-  if (loadError && $("notice").textContent === loadError.message) {
+  if ((!filesLoaded && $("notice").textContent === "Carregando arquivos…") || (loadError && $("notice").textContent === loadError.message)) {
     $("notice").textContent = "";
     $("notice").classList.remove("error");
   }
-  loadError = null; filesLoaded = true;
+  const firstLoad = !filesLoaded;
+  loadError = null; loadRetryAt = 0; loadRetryDelay = 3000; filesLoaded = true;
   state = latest;
   selected = new Set([...selected].filter(id => state.files[id] && eligible(state.files[id])));
-  if (initial) {
+  if (initial || firstLoad) {
     if (!state.options.custom && state.options.layout === "default") defaultDescriptions = state.options.descriptions || {};
     else descriptions = state.options.descriptions || {};
     // New imports start with the three optional divisions unchecked.

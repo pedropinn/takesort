@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pinn/takesort/internal/capturedate"
 	"github.com/pinn/takesort/internal/classifier"
 )
 
@@ -92,9 +93,6 @@ func (s *Service) scan() error {
 				old.Status = "pending"
 			}
 			refreshDate(old)
-			if obs.Count >= s.checks && (old.Status == "pending" || old.Status == "error") {
-				s.resolveDate(old, path)
-			}
 			return nil
 		}
 		if obs.Count < s.checks || st.Size() == 0 {
@@ -102,7 +100,6 @@ func (s *Service) scan() error {
 		}
 		date, source := automaticDate(rel, st.ModTime())
 		f := &File{ID: newID(), Path: rel, Size: st.Size(), Modified: st.ModTime(), FirstSeen: s.now(), Date: date, DateSource: source, Kind: kind(path), Status: "pending"}
-		s.resolveDate(f, path)
 		s.state.Files[f.ID] = f
 		return nil
 	})
@@ -241,34 +238,44 @@ func (s *Service) identify() {
 // metadataOne runs outside the state lock so slow media never blocks HTTP requests.
 func (s *Service) metadataOne(ctx context.Context) {
 	s.mu.Lock()
-	var id, path string
-	var modified time.Time
+	var snapshot File
 	for _, f := range s.state.Files {
-		if !f.MetadataRead && f.Status == "pending" {
-			id = f.ID
-			path = f.Path
-			modified = f.Modified
+		if (f.Status == "pending" || f.Status == "error") && (!f.MetadataRead || (capturedate.Eligible(f.Path) && !f.DateRead)) {
+			snapshot = *f
 			break
 		}
 	}
 	s.mu.Unlock()
-	if id == "" {
+	if snapshot.ID == "" {
 		return
 	}
-	full, e := safePath(s.input, path)
-	model := ""
-	if e == nil {
+	full, e := safePath(s.input, snapshot.Path)
+	if e != nil {
+		return
+	}
+	model := snapshot.Model
+	if !snapshot.MetadataRead {
 		model = metadata(ctx, full)
+	}
+	s.resolveDate(&snapshot, full)
+	if ctx.Err() != nil {
+		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f := s.state.Files[id]
-	if f.Modified.Equal(modified) {
+	f := s.state.Files[snapshot.ID]
+	if f == nil || !f.Modified.Equal(snapshot.Modified) || f.Size != snapshot.Size || (f.Status != "pending" && f.Status != "error") {
+		return
+	}
+	if !f.MetadataRead {
 		f.Model = model
 		f.MetadataRead = true
-		s.identify()
-		_ = s.save()
 	}
+	if !f.DateRead {
+		applyResolvedDate(f, snapshot)
+	}
+	s.identify()
+	_ = s.save()
 }
 
 // refresh invalidates derived data, never user choices, deadlines or move journals.
