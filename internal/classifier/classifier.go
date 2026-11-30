@@ -20,10 +20,12 @@ const (
 
 var extMap = map[string]FileType{
 	".mp4": Video,
+	".osv": Video,
 	".lrf": Proxy,
 	".lrv": Proxy,
 	".jpg": PhotoJPEG,
 	".dng": PhotoRAW,
+	".arw": PhotoRAW,
 	".wav": Audio,
 	".thm": Trash,
 	".srt": Trash,

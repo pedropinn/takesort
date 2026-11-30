@@ -1,0 +1,183 @@
+// Package web provides the review queue independently of the automatic watcher.
+package web
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+type File struct {
+	AssociationCamera string    `json:"associationCamera"`
+	ID                string    `json:"id"`
+	Path              string    `json:"path"`
+	Size              int64     `json:"size"`
+	Modified          time.Time `json:"modified"`
+	FirstSeen         time.Time `json:"firstSeen"`
+	Date              string    `json:"date"`
+	Kind              string    `json:"kind"`
+	Model             string    `json:"model"`
+	Manual            string    `json:"manual"`
+	Camera            string    `json:"camera"`
+	CameraSource      string    `json:"cameraSource"`
+	Association       string    `json:"association"`
+	Detached          bool      `json:"detached"`
+	MetadataRead      bool      `json:"metadataRead"`
+	Conflict          bool      `json:"conflict"`
+	Status            string    `json:"status"`
+	Error             string    `json:"error"`
+	Destination       string    `json:"destination"`
+	Digest            string    `json:"digest,omitempty"`
+}
+type Options struct {
+	Expected     map[string]string `json:"expected"`
+	IDs          []string          `json:"ids"`
+	Dates        map[string]string `json:"dates"`
+	Descriptions map[string]string `json:"descriptions"`
+	Subfolder    string            `json:"subfolder"`
+	Layout       string            `json:"layout"`
+}
+type State struct {
+	Files   map[string]*File `json:"files"`
+	Options Options          `json:"options"`
+}
+type observation struct {
+	Size     int64
+	Modified time.Time
+	Count    int
+}
+type Service struct {
+	lastState          []byte
+	mu                 sync.Mutex
+	state              State
+	input, media, data string
+	observations       map[string]observation
+	interval           time.Duration
+	checks             int
+	now                func() time.Time
+}
+
+func newID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b[:])
+}
+func Open(input, media, data string, interval time.Duration, checks int) (*Service, error) {
+	s := &Service{input: input, media: media, data: data, interval: interval, checks: checks, observations: map[string]observation{}, now: time.Now}
+	for _, p := range []*string{&s.input, &s.media, &s.data} {
+		a, e := filepath.Abs(*p)
+		if e != nil {
+			return nil, e
+		}
+		*p = a
+		if e = os.MkdirAll(a, 0750); e != nil {
+			return nil, e
+		}
+		resolved, e := filepath.EvalSymlinks(a)
+		if e != nil {
+			return nil, e
+		}
+		*p = resolved
+	}
+	if inside(s.input, s.media) || inside(s.media, s.input) || inside(s.data, s.input) || inside(s.input, s.data) || inside(s.data, s.media) || inside(s.media, s.data) {
+		return nil, errors.New("entrada, destino e estado precisam ser diretórios separados, sem sobreposição")
+	}
+	s.state.Files = map[string]*File{}
+	b, e := os.ReadFile(filepath.Join(s.data, "state.json"))
+	if e == nil {
+		if e = json.Unmarshal(b, &s.state); e != nil {
+			return nil, e
+		}
+		if s.state.Files == nil {
+			s.state.Files = map[string]*File{}
+		}
+	} else if !os.IsNotExist(e) {
+		return nil, e
+	}
+	return s, nil
+}
+func inside(path, root string) bool {
+	r, e := filepath.Rel(root, path)
+	return e == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator))
+}
+
+// safePath rejects symlinks in every existing component, including parents.
+func safePath(root, relative string) (string, error) {
+	if filepath.IsAbs(relative) {
+		return "", errors.New("caminho absoluto não permitido")
+	}
+	p := filepath.Join(root, relative)
+	if !inside(p, root) {
+		return "", errors.New("caminho fora da raiz")
+	}
+	r, _ := filepath.Rel(root, p)
+	cur := root
+	for _, part := range strings.Split(r, string(filepath.Separator)) {
+		cur = filepath.Join(cur, part)
+		st, e := os.Lstat(cur)
+		if os.IsNotExist(e) {
+			continue
+		}
+		if e != nil {
+			return "", e
+		}
+		if st.Mode()&os.ModeSymlink != 0 {
+			return "", errors.New("link simbólico não permitido")
+		}
+	}
+	return p, nil
+}
+func (s *Service) save() error {
+	b, e := json.Marshal(s.state)
+	if e != nil {
+		return e
+	}
+	if bytes.Equal(b, s.lastState) {
+		return nil
+	}
+	f, e := os.CreateTemp(s.data, "state-*")
+	if e != nil {
+		return e
+	}
+	name := f.Name()
+	defer func() { _ = os.Remove(name) }()
+	if _, e = f.Write(b); e == nil {
+		e = f.Sync()
+	}
+	ce := f.Close()
+	if e != nil {
+		return e
+	}
+	if ce != nil {
+		return ce
+	}
+	if e = os.Rename(name, filepath.Join(s.data, "state.json")); e != nil {
+		return e
+	}
+	d, e := os.Open(s.data)
+	if e != nil {
+		return e
+	}
+	defer func() { _ = d.Close() }()
+	if e = d.Sync(); e != nil {
+		return e
+	}
+	s.lastState = b
+	return nil
+}
+func component(v string) error {
+	if strings.TrimSpace(v) != v || v == "." || v == ".." || strings.ContainsAny(v, "/\\\x00") {
+		return fmt.Errorf("nome inválido: %q", v)
+	}
+	return nil
+}

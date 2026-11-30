@@ -1,0 +1,232 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/pinn/takesort/internal/classifier"
+	"github.com/pinn/takesort/internal/dateextract"
+)
+
+func kind(path string) string {
+	switch classifier.Classify(path) {
+	case classifier.Video:
+		return "videos"
+	case classifier.PhotoJPEG, classifier.PhotoRAW:
+		return "photos"
+	case classifier.Audio:
+		return "audio"
+	case classifier.Proxy:
+		return "proxy"
+	case classifier.Trash:
+		return "trash"
+	}
+	return "unknown"
+}
+func (s *Service) scan() error {
+	found := map[string]bool{}
+	e := filepath.WalkDir(s.input, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if path == s.input {
+			return nil
+		}
+		if strings.HasPrefix(d.Name(), ".") {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		st, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if !st.Mode().IsRegular() {
+			return nil
+		}
+		rel, _ := filepath.Rel(s.input, path)
+		found[rel] = true
+		obs := s.observations[rel]
+		if obs.Size == st.Size() && obs.Modified.Equal(st.ModTime()) {
+			obs.Count++
+		} else {
+			obs = observation{Size: st.Size(), Modified: st.ModTime(), Count: 1}
+		}
+		s.observations[rel] = obs
+		var old *File
+		for _, f := range s.state.Files {
+			if f.Path == rel && f.Status != "done" {
+				old = f
+				break
+			}
+		}
+		if old != nil {
+			if old.Status == "moving" || old.Status == "queued" {
+				return nil
+			}
+			if old.Size != st.Size() || !old.Modified.Equal(st.ModTime()) {
+				old.Size = st.Size()
+				old.Modified = st.ModTime()
+				old.MetadataRead = false
+				old.Model = ""
+				old.Status = "unstable"
+			}
+			if obs.Count < s.checks && old.Status == "pending" {
+				old.Status = "unstable"
+			}
+			if obs.Count >= s.checks && st.Size() > 0 && (old.Status == "unstable" || old.Status == "missing") {
+				old.Status = "pending"
+			}
+			return nil
+		}
+		if obs.Count < s.checks || st.Size() == 0 {
+			return nil
+		}
+		date := st.ModTime()
+		if t, ok := dateextract.ExtractDate(d.Name()); ok {
+			date = t
+		}
+		f := &File{ID: newID(), Path: rel, Size: st.Size(), Modified: st.ModTime(), FirstSeen: s.now(), Date: date.Format("2006-01-02"), Kind: kind(path), Status: "pending"}
+		s.state.Files[f.ID] = f
+		return nil
+	})
+	if e != nil {
+		return e
+	}
+	for _, f := range s.state.Files {
+		if !found[f.Path] && f.Status != "done" && f.Status != "moving" {
+			f.Status = "missing"
+		}
+	}
+	s.identify()
+	return s.save()
+}
+func metadata(ctx context.Context, path string) string {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	b, e := exec.CommandContext(ctx, "exiftool", "-j", "-s", "-Model", "-CameraModelName", path).Output()
+	if e != nil {
+		return ""
+	}
+	var rows []map[string]any
+	if json.Unmarshal(b, &rows) != nil || len(rows) == 0 {
+		return ""
+	}
+	for _, key := range []string{"Model", "CameraModelName"} {
+		if v, ok := rows[0][key].(string); ok && component(strings.TrimSpace(v)) == nil {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+func (s *Service) identify() {
+	groups := map[string][]*File{}
+	for _, f := range s.state.Files {
+		if f.Status == "done" || f.Status == "missing" {
+			continue
+		}
+		f.Camera = ""
+		f.CameraSource = ""
+		f.Conflict = false
+		if f.Manual != "" {
+			f.Camera = f.Manual
+			f.CameraSource = "manual"
+		} else if f.Model != "" {
+			f.Camera = f.Model
+			f.CameraSource = "metadados"
+		}
+		key := f.Association
+		if key == "" {
+			key = "auto:" + strings.TrimSuffix(f.Path, filepath.Ext(f.Path))
+		}
+		if f.Detached && f.Association == "" {
+			key = "single:" + f.ID
+		}
+		groups[key] = append(groups[key], f)
+	}
+	for _, g := range groups {
+		cameras := map[string]bool{}
+		for _, f := range g {
+			if f.Camera != "" {
+				cameras[f.Camera] = true
+			}
+		}
+		if len(cameras) > 1 {
+			for _, f := range g {
+				f.Conflict = true
+			}
+			continue
+		}
+		for camera := range cameras {
+			for _, f := range g {
+				if f.Camera == "" {
+					f.Camera = camera
+					f.CameraSource = "associação"
+					f.AssociationCamera = camera
+				}
+			}
+		}
+		fallback := ""
+		for _, f := range g {
+			if strings.EqualFold(filepath.Ext(f.Path), ".arw") {
+				fallback = "Sony"
+			}
+		}
+		for _, f := range g {
+			if f.Camera == "" && f.AssociationCamera != "" && (!f.Detached || f.Association != "") {
+				f.Camera = f.AssociationCamera
+				f.CameraSource = "associação"
+			}
+			if f.Camera == "" && fallback != "" {
+				f.Camera = fallback
+				f.CameraSource = "extensão"
+			}
+		}
+	}
+}
+
+// metadataOne runs outside the state lock so slow media never blocks HTTP requests.
+func (s *Service) metadataOne(ctx context.Context) {
+	s.mu.Lock()
+	var id, path string
+	var modified time.Time
+	for _, f := range s.state.Files {
+		if !f.MetadataRead && f.Status == "pending" {
+			id = f.ID
+			path = f.Path
+			modified = f.Modified
+			break
+		}
+	}
+	s.mu.Unlock()
+	if id == "" {
+		return
+	}
+	full, e := safePath(s.input, path)
+	model := ""
+	if e == nil {
+		model = metadata(ctx, full)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f := s.state.Files[id]
+	if f.Modified.Equal(modified) {
+		f.Model = model
+		f.MetadataRead = true
+		s.identify()
+		_ = s.save()
+	}
+}

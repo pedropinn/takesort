@@ -38,3 +38,66 @@ services:
 | `TAKESORT_LOG_LEVEL` | `info` | Nivel de log (debug, info, warn, error) |
 
 Para melhor performance, monte watch e media no mesmo volume/filesystem para que `os.Rename` funcione sem copiar bytes.
+
+## Importação assistida pela web
+
+A variante web recebe arquivos em `/inbox`, aguarda revisão e move os selecionados
+para `/media`. Entrada, destino e estado devem ser diretórios separados, sem
+sobreposição. A imagem automática continua usando `/media/temp` como antes.
+As duas variantes agora reconhecem RAW Sony `.ARW` e vídeo DJI 360 `.OSV`.
+
+```sh
+docker compose -f docker-compose.web.yml up -d --build
+```
+
+Abra `http://localhost:8080`. Copie os cartões para `./inbox`, de preferência em
+uma pasta por cartão. A descoberta espera a estabilidade do tamanho/data antes
+de disponibilizar os arquivos. Selecione arquivos ou grupos, confira câmera/data,
+escolha a organização e revise os destinos antes de confirmar.
+
+A descrição é opcional e pertence ao dia: `trilha guararema` cria
+`2026/2026-04-04 trilha guararema/`. Vazia, mantém `2026/2026-04-04/`.
+As opções de organização acrescentam tipo e/ou câmera abaixo dessa pasta.
+Vídeos e fotos associados continuam sendo arquivos selecionáveis individualmente.
+
+A câmera vem primeiro dos metadados (ExifTool), depois de arquivos associados e
+por último de regras de extensão. ARW identifica a fabricante Sony, não o modelo.
+Arquivos com mesmo nome-base e extensões diferentes na mesma pasta compartilham
+identificação quando ela falta; modelos divergentes são sinalizados. Também é
+possível associar, desassociar e atribuir uma câmera manualmente. Uma atribuição
+manual vazia restaura a identificação automática. A correção manual tem prioridade.
+
+Cada arquivo tem 30 dias desde sua primeira detecção estável, persistidos em
+`/state`. Arquivos preexistentes começam esse prazo no primeiro uso. Ao vencer,
+a importação usa o padrão automático original, ignorando descrições e layouts
+não confirmados. `.THM` e `.SRT` são excluídos; formatos desconhecidos e arquivos
+ocultos são preservados. Conflitos e falhas permanecem para revisão, sem sobrescrita.
+
+Mantenha `/state` persistente e com backup: contém a fila, associações e registro
+de movimentações para recuperação após reinícios. O diretório precisa ser gravável
+pelo UID/GID do container, assim como entrada e destino. Não execute duas instâncias
+sobre os mesmos diretórios nem a imagem automática sobre a entrada web.
+No mesmo volume, a publicação usa hard link sem copiar o conteúdo. Entre volumes,
+a execução copia para temporário. Em ambos os casos verifica SHA-256 e só remove
+a origem após publicar o destino sem sobrescrita. Entre volumes é necessário
+espaço para a cópia; a verificação faz leitura dos arquivos.
+
+Miniaturas são geradas sob demanda, uma por vez, com cache limitado a 256 arquivos.
+Proxies de mesmo nome e JPEGs incorporados em RAW são aproveitados quando disponíveis.
+Nem todo formato OSV/RAW pode ter miniatura; isso não impede organizar o original.
+Não há transcodificação dos originais nem player esférico.
+
+A interface é destinada à rede local, sem login. Para acesso externo, proteja-a
+com VPN ou proxy autenticado. Não publique a porta diretamente na internet.
+
+| Variável web | Padrão | Uso |
+|---|---|---|
+| `TAKESORT_WATCH_DIR` | `/inbox` | Entrada para revisão |
+| `TAKESORT_MEDIA_DIR` | `/media` | Destino organizado |
+| `TAKESORT_STATE_DIR` | `/state` | Fila persistente e cache |
+| `TAKESORT_HTTP_ADDR` | `:8080` | Endereço HTTP |
+
+As variáveis de debounce existentes também se aplicam à entrada web.
+As imagens web incluem ExifTool e FFmpeg; a automática continua mínima.
+Tags web: `web-latest`, `web-vX.Y.Z`, `web-vX.Y` na main;
+`web-dev-latest` e `web-dev-<sha>` na develop. Ambas suportam amd64/arm64.

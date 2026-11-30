@@ -39,3 +39,9 @@ agent-os/
 
 
 
+
+# Local import volumes and generated binaries
+/inbox/
+/state/
+/data/
+/bin/

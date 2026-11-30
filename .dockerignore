@@ -5,3 +5,14 @@ bin/
 .claude/
 agent-os/
 **/*_test.go
+
+# Local import volumes and generated binaries
+/inbox/
+/state/
+/data/
+/bin/
+
+.agents/
+.codex/
+.aws/
+.env
