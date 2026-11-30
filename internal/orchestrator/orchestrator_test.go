@@ -164,7 +164,7 @@ func TestProcessFile_LRFRenamedAndMovedToProxy(t *testing.T) {
 	err := orch.ProcessFile(srcFile)
 
 	require.NoError(t, err)
-	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-03-15", "proxy", "DJI_0001.mp4"))
+	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-03-15", "videos", "proxy", "DJI_0001.mp4"))
 	assert.NoFileExists(t, srcFile)
 }
 
@@ -314,7 +314,7 @@ func TestProcessFile_DJIProxyFileRoutedByFilenameDate(t *testing.T) {
 	err := orch.ProcessFile(srcFile)
 
 	require.NoError(t, err)
-	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-02-18", "proxy", "DJI_20260218094732_0004_D.mp4"))
+	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-02-18", "videos", "proxy", "DJI_20260218094732_0004_D.mp4"))
 	assert.NoFileExists(t, srcFile)
 }
 
@@ -322,7 +322,7 @@ func TestCAMFormatsUseFilenameDateInAutomaticMode(t *testing.T) {
 	for _, c := range []struct{ name, dest string }{
 		{"CAM_20261119105342_0077_D.OSV", "CAM_20261119105342_0077_D.OSV"},
 		{"CAM_20261119105342_0077_D.WAV", "audio/CAM_20261119105342_0077_D.WAV"},
-		{"CAM_20261119105342_0077_D.LRF", "proxy/CAM_20261119105342_0077_D.mp4"},
+		{"CAM_20261119105342_0077_D.LRF", "videos/proxy/CAM_20261119105342_0077_D.mp4"},
 		{"CAM_20261119105342_0077_D.JPG", "photos/jpeg/CAM_20261119105342_0077_D.JPG"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

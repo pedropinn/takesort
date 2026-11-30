@@ -49,7 +49,7 @@ func TestBuildDestPath_ProxyMovedToProxyDir(t *testing.T) {
 
 	dest := mover.BuildDestPath("/media", modTime, classifier.Proxy)
 
-	assert.Equal(t, filepath.Join("/media", "2026", "2026-03-15", "proxy"), dest)
+	assert.Equal(t, filepath.Join("/media", "2026", "2026-03-15", "videos", "proxy"), dest)
 }
 
 func TestMoveFile_VideoMovedToDateDir(t *testing.T) {

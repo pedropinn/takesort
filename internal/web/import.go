@@ -117,13 +117,13 @@ func (s *Service) plan(o Options) ([]PlanItem, error) {
 				}
 				switch o.Layout {
 				case "type":
-					dir = filepath.Join(dir, f.Kind)
+					dir = filepath.Join(dir, mediaTypeFolder(f.Kind))
 				case "camera":
 					dir = filepath.Join(dir, camera)
 				case "type/camera":
-					dir = filepath.Join(dir, f.Kind, camera)
+					dir = filepath.Join(dir, mediaTypeFolder(f.Kind), camera)
 				case "camera/type":
-					dir = filepath.Join(dir, camera, f.Kind)
+					dir = filepath.Join(dir, camera, mediaTypeFolder(f.Kind))
 				}
 			}
 			name := filepath.Base(f.Path)

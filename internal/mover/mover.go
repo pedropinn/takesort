@@ -16,7 +16,7 @@ import (
 // subfolders maps each FileType to its destination subdirectory.
 var subfolders = map[classifier.FileType]string{
 	classifier.Video:     "",
-	classifier.Proxy:     "proxy",
+	classifier.Proxy:     filepath.Join("videos", "proxy"),
 	classifier.PhotoJPEG: filepath.Join("photos", "jpeg"),
 	classifier.PhotoRAW:  filepath.Join("photos", "raw"),
 	classifier.Audio:     "audio",

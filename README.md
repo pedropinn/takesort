@@ -11,7 +11,7 @@ Monitora a pasta `/media/temp` e move cada arquivo para `/media/{YYYY}/{YYYY-MM-
 | `.jpg` | `{YYYY-MM-DD}/photos/jpeg/` |
 | `.dng` | `{YYYY-MM-DD}/photos/raw/` |
 | `.wav` | `{YYYY-MM-DD}/audio/` |
-| `.lrf`, `.lrv` | `{YYYY-MM-DD}/proxy/` |
+| `.lrf`, `.lrv` | `{YYYY-MM-DD}/videos/proxy/` |
 | `.thm`, `.srt` | Deletado |
 
 ## Docker Compose
@@ -171,7 +171,7 @@ Selecione os arquivos, grupos ou dias pelos checkboxes da página e abra
 - Separar por câmera, antes das pastas de tipo.
 
 As três opções começam desmarcadas. A importação customizada sempre separa os
-formatos em `videos`, `photos`, `audio` e `proxy`; JPEGs ficam diretamente em
+formatos em `videos`, `photos`, `audio` e `videos/proxy`; JPEGs ficam diretamente em
 `photos` e RAWs (`.ARW` e `.DNG`) em `photos/raw`.
 Exemplo com todas as opções: `2026/2026-05-31 xpto/05-31/DJI 360/photos/raw/`.
 Essa separação vale para novas importações custom; arquivos já importados e
@@ -196,7 +196,7 @@ pasta: `2026-11-17` ou `2026-11-17 trilha guararema`. **Avançar** abre a revis�
 
 Esse fluxo mantém a estrutura do automático: vídeos diretamente na pasta do
 dia, JPEG em `photos/jpeg`, RAW em `photos/raw`, áudios em `audio` e proxies em
-`proxy`. Cada dia permanece separado. As opções e descrições do modal custom
+`videos/proxy`. Cada dia permanece separado. As opções e descrições do modal custom
 não alteram o rascunho default. Selecionar parte de um dia importa somente os
 arquivos selecionados. O vencimento automático continua sem descrições.
 

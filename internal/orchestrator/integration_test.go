@@ -102,7 +102,7 @@ func TestIntegration_ProxyLRFFlow(t *testing.T) {
 	err := orch.Run(ctx)
 	require.NoError(t, err)
 
-	destFile := filepath.Join(mediaDir, "2026", "2026-04-20", "proxy", "DJI_0001.mp4")
+	destFile := filepath.Join(mediaDir, "2026", "2026-04-20", "videos", "proxy", "DJI_0001.mp4")
 	assert.FileExists(t, destFile)
 	assert.NoFileExists(t, srcFile)
 }

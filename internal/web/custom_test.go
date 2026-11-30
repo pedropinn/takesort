@@ -125,7 +125,7 @@ func TestCustomMediaTypesAndDefault(t *testing.T) {
 	s := service(t)
 	for _, tt := range []struct{ name, directory string }{
 		{"A.mp4", "videos"}, {"B.JPG", "photos"}, {"C.ARW", "photos/raw"},
-		{"D.WAV", "audio"}, {"E.LRF", "proxy"}, {"F.dNg", "photos/raw"}, {"G.arw", "photos/raw"},
+		{"D.WAV", "audio"}, {"E.LRF", "videos/proxy"}, {"F.dNg", "photos/raw"}, {"G.arw", "photos/raw"},
 	} {
 		name := tt.name
 		f := add(t, s, name)

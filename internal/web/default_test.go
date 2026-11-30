@@ -8,7 +8,7 @@ import (
 func TestDefaultDescriptionsPreserveAutomaticFolders(t *testing.T) {
 	s := service(t)
 	cases := []struct{ name, sub string }{
-		{"A.mp4", ""}, {"B.OSV", ""}, {"C.JPG", "photos/jpeg"}, {"D.ARW", "photos/raw"}, {"E.DNG", "photos/raw"}, {"F.WAV", "audio"}, {"G.LRF", "proxy"},
+		{"A.mp4", ""}, {"B.OSV", ""}, {"C.JPG", "photos/jpeg"}, {"D.ARW", "photos/raw"}, {"E.DNG", "photos/raw"}, {"F.WAV", "audio"}, {"G.LRF", "videos/proxy"},
 	}
 	ids := []string{}
 	for _, c := range cases {
