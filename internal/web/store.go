@@ -95,6 +95,11 @@ type observation struct {
 	Count    int
 }
 type Service struct {
+	previewOnce        sync.Once
+	previewSlot        chan struct{}
+	previewWaiters     atomic.Int64
+	previewWake        chan struct{}
+	metadataWake       chan struct{}
 	metadataMu         sync.Mutex
 	refreshMu          sync.Mutex
 	lastFullRefresh    time.Time
@@ -128,7 +133,7 @@ func newID() string {
 	return hex.EncodeToString(b[:])
 }
 func Open(input, media, data string, interval time.Duration, checks int) (*Service, error) {
-	s := &Service{input: input, media: media, data: data, interval: interval, checks: checks, observations: map[string]observation{}, now: time.Now}
+	s := &Service{previewWake: make(chan struct{}, 1), metadataWake: make(chan struct{}, 1), input: input, media: media, data: data, interval: interval, checks: checks, observations: map[string]observation{}, now: time.Now}
 	for _, p := range []*string{&s.input, &s.media, &s.data} {
 		a, e := filepath.Abs(*p)
 		if e != nil {
@@ -278,6 +283,7 @@ func (s *Service) save() (result error) {
 		return e
 	}
 	s.refreshProgress()
+	s.wakeWorkers()
 	s.lastState = b
 	return nil
 }

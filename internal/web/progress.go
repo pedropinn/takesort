@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"github.com/pinn/takesort/internal/capturedate"
 	"github.com/pinn/takesort/internal/importerr"
 	"reflect"
 	"sort"
@@ -34,11 +35,19 @@ type CurrentProgress struct {
 	Bytes int64  `json:"bytes"`
 	Total int64  `json:"total"`
 }
+type MetadataDayProgress struct {
+	Date   string `json:"date"`
+	Total  int    `json:"total"`
+	Done   int    `json:"done"`
+	Failed int    `json:"failed"`
+	Active bool   `json:"active"`
+}
 type MetadataProgress struct {
-	Total  int  `json:"total"`
-	Done   int  `json:"done"`
-	Failed int  `json:"failed"`
-	Active bool `json:"active"`
+	Days   []MetadataDayProgress `json:"days"`
+	Total  int                   `json:"total"`
+	Done   int                   `json:"done"`
+	Failed int                   `json:"failed"`
+	Active bool                  `json:"active"`
 }
 type ImportProgress struct {
 	Metadata         MetadataProgress `json:"metadata"`
@@ -148,6 +157,30 @@ func (s *Service) refreshProgress() {
 			amount.Bytes += e.Size
 		}
 	}
+	days := map[string]*MetadataDayProgress{}
+	for _, f := range s.state.Files {
+		if f.Status == "done" {
+			continue
+		}
+		day := days[f.Date]
+		if day == nil {
+			day = &MetadataDayProgress{Date: f.Date}
+			days[f.Date] = day
+		}
+		day.Total++
+		complete := (f.MetadataRead && (!capturedate.Eligible(f.Path) || f.DateRead)) || f.Status == "missing"
+		if complete {
+			day.Done++
+			if len(f.MetadataErrors) > 0 || f.Status == "missing" {
+				day.Failed++
+			}
+		}
+	}
+	for _, day := range days {
+		day.Active = day.Done < day.Total
+		view.Metadata.Days = append(view.Metadata.Days, *day)
+	}
+	sort.Slice(view.Metadata.Days, func(i, j int) bool { return view.Metadata.Days[i].Date < view.Metadata.Days[j].Date })
 	for _, f := range s.state.Files {
 		if f.MetadataCycle == s.state.MetadataCycle && f.MetadataCycle > 0 {
 			view.Metadata.Total++

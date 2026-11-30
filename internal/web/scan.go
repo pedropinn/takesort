@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -242,12 +243,21 @@ func (s *Service) identify() {
 // metadataOne runs outside the state lock so slow media never blocks HTTP requests.
 func (s *Service) metadataOne(ctx context.Context) {
 	s.mu.Lock()
-	id := ""
+	files := []*File{}
 	for _, f := range s.state.Files {
 		if metadataPending(f) && !f.MetadataNext.After(s.now()) {
-			id = f.ID
-			break
+			files = append(files, f)
 		}
+	}
+	sort.Slice(files, func(i, j int) bool {
+		if files[i].Date != files[j].Date {
+			return files[i].Date < files[j].Date
+		}
+		return files[i].Path < files[j].Path
+	})
+	id := ""
+	if len(files) > 0 {
+		id = files[0].ID
 	}
 	s.mu.Unlock()
 	if id != "" {

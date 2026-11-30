@@ -84,7 +84,11 @@ Em ambos os casos verifica SHA-256 e só remove
 a origem após publicar o destino sem sobrescrita. Entre volumes é necessário
 espaço para a cópia; a verificação faz leitura dos arquivos.
 
-Miniaturas são geradas sob demanda, uma por vez, e mantidas em cache persistente
+Miniaturas são preparadas em segundo plano ao descobrir arquivos estáveis, mesmo
+com os dias recolhidos ou o navegador fechado. Uma única geração atende também
+solicitações visíveis, que têm prioridade na fila. O preparo antecipado pausa
+durante importações e ao atingir o orçamento de cache, evitando regeneração contínua.
+As miniaturas são mantidas em cache persistente
 em /state/previews. O limite padrão é 512 MiB, configurável por
 TAKESORT_PREVIEW_CACHE_BYTES. Ao atingir o limite, somente as menos usadas são
 removidas, sem esvaziar todo o cache.
@@ -131,19 +135,25 @@ jornal exigem verificação antes de limpar resíduos.
 O botão **Atualizar arquivos** abre três opções: **Atualizar novos arquivos**
 (descoberta, preservando o cache existente), **Atualizar só metadados** (câmera e
 data, preservando previews e correções manuais) e **Atualizar tudo** (descoberta,
-metadados e invalidação dos previews, regenerados quando visíveis). A API aceita
+metadados e invalidação dos previews, preparados novamente em segundo plano). A API aceita
 POST /api/refresh com mode new, metadata ou all; sem modo, equivale a all.
 Importações em andamento e arquivos concluídos são preservados.
 
 Câmera e data são lidas numa chamada ao ExifTool por tentativa, fora do bloqueio
-da fila. Enquanto isso, a tela indica **Verificando metadados…** e mostra uma
-barra por SSE, ocultada ao terminar. Erros técnicos são repetidos uma vez após
+da fila, num worker independente das miniaturas e da importação. A conferência
+segue a data mais antiga primeiro e desempata pelo caminho. Cada cabeçalho de dia
+mostra **Conferindo metadados**, um círculo de progresso e o contador de concluídos
+sobre o total daquele dia, atualizados pelo SSE existente. Ao terminar, círculo e
+contador dão lugar a **✓ Verificado**, ou **Conferência concluída com falhas**
+quando há erros definitivos. Datas corrigidas redistribuem os totais entre os dias.
+Erros técnicos são repetidos uma vez após
 2 segundos; depois o resultado fica indisponível com diagnóstico tipado. Ausência
 de uma tag numa leitura válida não causa repetição. O estado e as tentativas
 sobrevivem a F5/reinícios; atualizar metadados reinicia resultados concluídos.
 Uma câmera já conhecida é mantida visível durante a releitura.
 
-Previews só são solicitados quando ficam visíveis, incluindo após expandir o dia.
+O navegador só baixa previews quando ficam visíveis, incluindo após expandir o dia;
+o servidor já prepara o cache sem depender dessa expansão.
 URLs versionadas por original, proxy e geração aceitam cache privado do navegador.
 O cache em disco serve acessos repetidos sem executar ExifTool/FFmpeg. Resultados
 indisponíveis ficam memorizados por 15 minutos; Atualizar tudo permite tentar

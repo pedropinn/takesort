@@ -151,7 +151,9 @@ function render() {
     };
     syncExpanded();
     heading.append(dayLabel, toggle);
-    head.append(heading, el("span", `${list.length} arquivos`, "hint")); article.append(head, content);
+    const metadataStatus = el("span", undefined, "day-metadata");
+    metadataStatus.dataset.day = day;
+    head.append(heading, metadataStatus, el("span", `${list.length} arquivos`, "hint")); article.append(head, content);
     const groups = {};
     for (const file of list) (groups[`${cameraLabel(file)} · ${file.kind}`] ??= []).push(file);
     for (const [name, group] of Object.entries(groups)) {
@@ -173,8 +175,33 @@ function render() {
     }
     root.append(article);
   }
+  renderDayMetadata();
   syncSelection(); syncPage();
   if (focusedToggle) $(focusedToggle)?.focus({preventScroll: true});
+}
+function metadataComplete(file) {
+  return file.metadataRead && (file.dateRead || !["photos", "videos", "proxy"].includes(file.kind));
+}
+function renderDayMetadata(days) {
+  const summaries = new Map((days || []).map(day => [day.date, day]));
+  for (const node of document.querySelectorAll(".day-metadata")) {
+    let summary = summaries.get(node.dataset.day);
+    if (!summary) {
+      const files = Object.values(state.files).filter(f => f.status !== "done" && f.date === node.dataset.day);
+      summary = {total: files.length, done: files.filter(f => metadataComplete(f) || f.status === "missing").length, failed: files.filter(f => f.status === "missing" || (metadataComplete(f) && f.metadataErrors?.length)).length};
+    }
+    node.replaceChildren();
+    if (summary.done < summary.total) {
+      const circle = el("span", undefined, "metadata-circle");
+      circle.style.setProperty("--progress", `${100 * summary.done / summary.total}%`);
+      circle.setAttribute("role", "progressbar"); circle.setAttribute("aria-valuemin", "0");
+      circle.setAttribute("aria-valuemax", String(summary.total)); circle.setAttribute("aria-valuenow", String(summary.done));
+      circle.setAttribute("aria-label", "Metadados conferidos");
+      node.append(circle, el("span", `Conferindo metadados ${summary.done}/${summary.total}`));
+    } else {
+      node.append(el("span", summary.failed ? "⚠ Conferência concluída com falhas" : "✓ Verificado"));
+    }
+  }
 }
 function renderDescriptions() {
   const root = $("day-descriptions"); root.replaceChildren();

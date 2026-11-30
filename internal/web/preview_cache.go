@@ -11,11 +11,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 )
-
-var previewMu sync.Mutex
 
 func previewKey(f *File) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%d:%d:%d:%s", f.ID, f.Size, f.Modified.UnixNano(), f.PreviewGeneration, f.PreviewDependency))))
@@ -40,91 +37,118 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 	}
 	file := *f
 	s.mu.Unlock()
+	path, _, err := s.ensurePreview(r.Context(), file, false)
+	if err != nil {
+		http.Error(w, "Miniatura indisponível", http.StatusNotFound)
+		return
+	}
+	s.servePreview(w, r, path, previewKey(&file))
+}
+
+// ensurePreview shares cache publication and a single generation slot between
+// HTTP and the anticipatory worker. Cache hits never wait for generation.
+func (s *Service) ensurePreview(ctx context.Context, file File, background bool) (string, bool, error) {
 	key := previewKey(&file)
 	cache := filepath.Join(s.data, "previews")
 	dest := filepath.Join(cache, key+".jpg")
 	negative := filepath.Join(cache, key+".missing")
-	if _, err := safePath(s.data, filepath.Join("previews", key+".jpg")); err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	if _, err := safePath(s.data, filepath.Join("previews", key+".missing")); err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	if _, err := os.Stat(dest); err == nil {
-		s.servePreview(w, r, dest, key)
-		return
-	}
-	if st, err := os.Stat(negative); err == nil && time.Since(st.ModTime()) < 15*time.Minute {
-		http.Error(w, "Miniatura indisponível", 404)
-		return
-	}
-	previewMu.Lock()
-	defer previewMu.Unlock()
-	if r.Context().Err() != nil {
-		return
-	}
-	if _, err := os.Stat(dest); err == nil {
-		s.servePreview(w, r, dest, key)
-		return
-	}
-	if st, err := os.Stat(negative); err == nil && time.Since(st.ModTime()) < 15*time.Minute {
-		http.Error(w, "Miniatura indisponível", 404)
-		return
-	}
-	if file.Status != "pending" && file.Status != "error" && file.Status != "queued" {
-		http.NotFound(w, r)
-		return
-	}
-	source, err := safePath(s.input, file.Path)
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	if err = os.MkdirAll(cache, 0750); err != nil {
-		http.Error(w, err.Error(), 500)
-		return
-	}
-	temp, err := os.CreateTemp(cache, ".preview-*")
-	if err != nil {
-		http.Error(w, err.Error(), 500)
-		return
-	}
-	name := temp.Name() + ".jpg"
-	temp.Close()
-	os.Remove(temp.Name())
-	defer os.Remove(name)
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-	defer cancel()
-	if err = s.generatePreview(ctx, file, source, name); err != nil {
-		if r.Context().Err() == nil {
-			_ = os.WriteFile(negative, nil, 0640)
+	cached := func() (bool, error) {
+		for _, suffix := range []string{".jpg", ".missing"} {
+			if _, err := safePath(s.data, filepath.Join("previews", key+suffix)); err != nil {
+				return true, err
+			}
 		}
-		http.Error(w, "Miniatura indisponível", 404)
-		return
+		if _, err := os.Stat(dest); err == nil {
+			return true, nil
+		}
+		if st, err := os.Stat(negative); err == nil && time.Since(st.ModTime()) < 15*time.Minute {
+			return true, errors.New("sem miniatura")
+		}
+		return false, nil
+	}
+	if hit, err := cached(); hit {
+		return dest, true, err
+	}
+	s.previewOnce.Do(func() { s.previewSlot = make(chan struct{}, 1) })
+	if background {
+		if s.previewWaiters.Load() > 0 {
+			return "", false, nil
+		}
+		select {
+		case s.previewSlot <- struct{}{}:
+		default:
+			return "", false, nil
+		}
+		defer func() { <-s.previewSlot }()
+		if s.previewWaiters.Load() > 0 || s.importQueued() {
+			return "", false, nil
+		}
+	} else {
+		s.previewWaiters.Add(1)
+		select {
+		case s.previewSlot <- struct{}{}:
+			s.previewWaiters.Add(-1)
+			defer func() { <-s.previewSlot }()
+		case <-ctx.Done():
+			s.previewWaiters.Add(-1)
+			return "", false, ctx.Err()
+		}
+	}
+	if hit, err := cached(); hit {
+		return dest, true, err
+	}
+	if ctx.Err() != nil {
+		return "", false, ctx.Err()
 	}
 	s.mu.Lock()
 	current := s.state.Files[file.ID]
 	valid := current != nil && previewKey(current) == key
 	s.mu.Unlock()
-	if !valid {
-		http.Error(w, "Arquivo atualizado; carregue novamente", 409)
-		return
+	if !valid || (file.Status != "pending" && file.Status != "error" && file.Status != "queued") {
+		return "", true, errors.New("arquivo indisponível")
 	}
-	// Recheck source and selected proxy fingerprints before publishing.
+	source, err := safePath(s.input, file.Path)
+	if err != nil {
+		return "", true, err
+	}
+	if err = os.MkdirAll(cache, 0750); err != nil {
+		return "", true, err
+	}
+	temp, err := os.CreateTemp(cache, ".preview-*")
+	if err != nil {
+		return "", true, err
+	}
+	name := temp.Name() + ".jpg"
+	temp.Close()
+	os.Remove(temp.Name())
+	defer os.Remove(name)
+	parent := ctx
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err = s.generatePreview(ctx, file, source, name); err != nil {
+		if parent.Err() == nil {
+			_ = os.WriteFile(negative, nil, 0640)
+		}
+		return "", true, err
+	}
+	s.mu.Lock()
+	current = s.state.Files[file.ID]
+	valid = current != nil && previewKey(current) == key
+	s.mu.Unlock()
+	if !valid {
+		return "", true, errors.New("arquivo atualizado")
+	}
 	st, err := os.Stat(source)
 	if err != nil || st.Size() != file.Size || !st.ModTime().Equal(file.Modified) || previewDependency(s.input, file.Path) != file.PreviewDependency {
-		http.Error(w, "Arquivo alterado", 409)
-		return
+		return "", true, errors.New("arquivo alterado")
 	}
 	if err = os.Rename(name, dest); err != nil {
-		http.Error(w, err.Error(), 500)
-		return
+		return "", true, err
 	}
 	s.trimPreviews(cache, dest)
-	s.servePreview(w, r, dest, key)
+	return dest, true, nil
 }
+
 func (s *Service) trimPreviews(cache, keep string) {
 	type entry struct {
 		path string

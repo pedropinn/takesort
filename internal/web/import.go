@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pinn/takesort/internal/capturedate"
@@ -446,6 +447,11 @@ func (s *Service) work() error {
 }
 func (s *Service) Run(ctx context.Context) {
 	s.ctx = ctx
+	var workers sync.WaitGroup
+	workers.Add(2)
+	go func() { defer workers.Done(); s.previewWorker(ctx) }()
+	go func() { defer workers.Done(); s.metadataWorker(ctx) }()
+	defer workers.Wait()
 	ticker := time.NewTicker(s.interval)
 	defer ticker.Stop()
 	for {
@@ -461,7 +467,6 @@ func (s *Service) Run(ctx context.Context) {
 		if e != nil {
 			slog.Error("review queue", "error", fmt.Sprint(e))
 		}
-		s.metadataOne(ctx)
 		select {
 		case <-ctx.Done():
 			return
