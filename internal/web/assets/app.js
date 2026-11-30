@@ -346,13 +346,13 @@ action("edit-date", () => {
 });
 action("cancel-date", () => $("date-dialog").close());
 action("apply-date", async () => {
- if (!editorDateChanged && !editorCameraChanged) { $("date-dialog").close(); return; }
+ if (!editorDateChanged && !editorCameraChanged) { selected.clear(); syncSelection(); $("date-dialog").close(); return; }
  if (editorDateChanged && (!$("date-input").value || !$("date-input").reportValidity())) { $("date-error").textContent = "Informe uma data válida ou cancele para manter as datas atuais."; return; }
  const body = {ids: dateFiles().map(f => f.id)};
  if (editorDateChanged) body.date = $("date-input").value;
  if (editorCameraChanged) body.camera = $("camera-input").value;
  $("apply-date").disabled = true;
- try { await api("update", body); invalidate(); await load(); $("date-dialog").close(); }
+ try { await api("update", body); selected.clear(); invalidate(); syncSelection(); await load(); $("date-dialog").close(); }
  catch (e) { $("date-error").textContent = e.message; }
  finally { $("apply-date").disabled = false; }
 });
