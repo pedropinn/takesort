@@ -143,17 +143,19 @@ Câmera e data são lidas numa chamada ao ExifTool por tentativa, fora do bloque
 da fila, num worker independente das miniaturas e da importação. A conferência
 segue a data mais antiga primeiro e desempata pelo caminho. Cada cabeçalho de dia
 mostra **Conferindo metadados**, um círculo de progresso e o contador de concluídos
-sobre o total daquele dia, atualizados pelo SSE existente. Ao terminar, círculo e
-contador dão lugar a **✓ Verificado**, ou **Conferência concluída com falhas**
-quando há erros definitivos. Datas corrigidas redistribuem os totais entre os dias.
+sobre o total daquele dia, atualizados pelo SSE existente. Ao abrir a página,
+o navegador carrega também todas as miniaturas, com duas requisições simultâneas,
+sem depender da expansão dos dias. Cada dia mantém contadores separados de
+**Metadados X/Total** e **Imagens X/Total** até ambos terminarem; então os status
+desaparecem. Avisos de falhas permanecem visíveis. Datas corrigidas redistribuem os totais entre os dias.
 Erros técnicos são repetidos uma vez após
 2 segundos; depois o resultado fica indisponível com diagnóstico tipado. Ausência
 de uma tag numa leitura válida não causa repetição. O estado e as tentativas
 sobrevivem a F5/reinícios; atualizar metadados reinicia resultados concluídos.
 Uma câmera já conhecida é mantida visível durante a releitura.
 
-O navegador só baixa previews quando ficam visíveis, incluindo após expandir o dia;
-o servidor já prepara o cache sem depender dessa expansão.
+O navegador baixa previews ao abrir a página, inclusive nos dias recolhidos;
+o servidor também prepara o cache sem depender dessa expansão.
 URLs versionadas por original, proxy e geração aceitam cache privado do navegador.
 O cache em disco serve acessos repetidos sem executar ExifTool/FFmpeg. Resultados
 indisponíveis ficam memorizados por 15 minutos; Atualizar tudo permite tentar

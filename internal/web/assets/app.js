@@ -5,7 +5,8 @@ let selectionBoxes = [], importMode = "custom", defaultDescriptions = {};
 let filesLoaded = false, loadError = null, filesLoading = 0, loadRetryAt = 0, loadRetryDelay = 3000;
 const expandedDays = new Set();
 const previews = new Map();
-let previewQueue = [], previewActive = 0, previewGeneration = 0;
+let previewQueue = [], previewActive = 0, dayMetadataSummaries = new Map();
+let dayProgressFrame = null;
 const dialog = $("custom-dialog");
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -16,21 +17,24 @@ function el(tag, text, cls) {
 function formatSize(bytes) {
  const gb=bytes>=1024**3;return `${new Intl.NumberFormat("pt-BR",{minimumFractionDigits:1,maximumFractionDigits:1}).format(bytes/(gb?1024**3:1024**2))} ${gb?"GB":"MB"}`;
 }
-const previewNodes = new WeakMap();
-const previewObserver = new IntersectionObserver(entries => {for (const item of entries) {if (!item.isIntersecting) continue; previewObserver.unobserve(item.target);const entry=previewNodes.get(item.target);if(entry){previewQueue.push(entry);pumpPreviews();}}},{rootMargin:"100px"});
+function scheduleDayProgress() {
+  if (dayProgressFrame !== null) return;
+  dayProgressFrame = requestAnimationFrame(() => { dayProgressFrame = null; renderDayMetadata(); });
+}
+function hasPreview(file) { return ["photos", "videos", "proxy"].includes(file.kind); }
 function previewKey(file) { return file.previewKey || `${file.id}:${file.modified}`; }
 function cameraLabel(file) {return (!file.metadataRead || (!file.dateRead && ["photos","videos","proxy"].includes(file.kind))) ? (file.camera ? `${file.camera} · Verificando metadados…` : "Verificando metadados…") : file.camera || "Câmera não identificada";}
 function previewFor(file) {
   const key = previewKey(file);
   if (previews.has(key)) return previews.get(key).node;
   const node = el("div", undefined, "preview");
-  if (!["pending", "error", "queued", "moving"].includes(file.status)) {
+  if (!hasPreview(file) || !["pending", "error", "queued", "moving"].includes(file.status)) {
     node.append(el("small", "Miniatura indisponível"));
     return node;
   }
   node.append(el("small", "Carregando miniatura…"));
-  const entry = {key, id: file.id, node};
-  previews.set(key, entry); previewNodes.set(node, entry); previewObserver.observe(node);
+  const entry = {key, id: file.id, node, settled: false, failed: false};
+  previews.set(key, entry); previewQueue.push(entry);
   return node;
 }
 function pumpPreviews() {
@@ -41,14 +45,18 @@ function pumpPreviews() {
     const image = new Image(); image.alt = "Miniatura do arquivo";
     function finish(ok) {
       image.onload = image.onerror = null;
-      if (previews.get(entry.key) === entry) entry.node.replaceChildren(ok ? image : el("small", "Miniatura indisponível"));
+      if (previews.get(entry.key) === entry) {
+        entry.settled = true; entry.failed = !ok;
+        entry.node.replaceChildren(ok ? image : el("small", "Miniatura indisponível"));
+        scheduleDayProgress();
+      }
       previewActive--; pumpPreviews();
     }
     image.onload = () => finish(true); image.onerror = () => finish(false);
     image.src = `/api/preview/${entry.id}?v=${encodeURIComponent(entry.key)}`;
   }
 }
-function resetPreviews() { previewObserver.disconnect(); previewGeneration++; previews.clear(); previewQueue = []; }
+function resetPreviews() { previews.clear(); previewQueue = []; }
 async function api(path, body) {
   const response = await fetch(`/api/${path}`, body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : (path === "files" ? {signal: AbortSignal.timeout(15000)} : {}));
   if (!response.ok) throw Error(await response.text());
@@ -126,7 +134,7 @@ function render() {
   const root = $("files"); root.replaceChildren(); selectionBoxes = [];
   const files = Object.values(state.files).filter(f => f.status !== "done").sort((a, b) => a.date.localeCompare(b.date) || a.path.localeCompare(b.path));
   const previewKeys = new Set(files.map(previewKey));
-  for (const [key,entry] of previews) if (!previewKeys.has(key)) {previewObserver.unobserve(entry.node);previews.delete(key);}
+  for (const [key,entry] of previews) if (!previewKeys.has(key)) {previews.delete(key);}
   selectionBox(files.filter(f => f.kind !== "unknown"), $("select-all"));
   const days = {};
   for (const file of files) (days[file.date] ??= []).push(file);
@@ -175,7 +183,9 @@ function render() {
     }
     root.append(article);
   }
+  dayMetadataSummaries.clear();
   renderDayMetadata();
+  pumpPreviews();
   syncSelection(); syncPage();
   if (focusedToggle) $(focusedToggle)?.focus({preventScroll: true});
 }
@@ -183,23 +193,43 @@ function metadataComplete(file) {
   return file.metadataRead && (file.dateRead || !["photos", "videos", "proxy"].includes(file.kind));
 }
 function renderDayMetadata(days) {
-  const summaries = new Map((days || []).map(day => [day.date, day]));
+  if (days) dayMetadataSummaries = new Map(days.map(day => [day.date, day]));
+  const grouped = new Map();
+  for (const file of Object.values(state.files)) {
+    if (file.status === "done") continue;
+    if (!grouped.has(file.date)) grouped.set(file.date, []);
+    grouped.get(file.date).push(file);
+  }
   for (const node of document.querySelectorAll(".day-metadata")) {
-    let summary = summaries.get(node.dataset.day);
-    if (!summary) {
-      const files = Object.values(state.files).filter(f => f.status !== "done" && f.date === node.dataset.day);
-      summary = {total: files.length, done: files.filter(f => metadataComplete(f) || f.status === "missing").length, failed: files.filter(f => f.status === "missing" || (metadataComplete(f) && f.metadataErrors?.length)).length};
+    const files = grouped.get(node.dataset.day) || [];
+    const summary = dayMetadataSummaries.get(node.dataset.day) || {
+      total: files.length,
+      done: files.filter(f => metadataComplete(f) || f.status === "missing").length,
+      failed: files.filter(f => f.status === "missing" || (metadataComplete(f) && f.metadataErrors?.length)).length
+    };
+    const images = files.filter(hasPreview);
+    const unavailable = file => file.status === "missing";
+    const loaded = file => previews.get(previewKey(file));
+    const imageDone = images.filter(f => unavailable(f) || loaded(f)?.settled).length;
+    const imageFailed = images.filter(f => unavailable(f) || loaded(f)?.failed).length;
+    const complete = summary.done >= summary.total && imageDone >= images.length;
+    node.replaceChildren(); node.hidden = complete && !summary.failed && !imageFailed;
+    if (complete) {
+      if (summary.failed) node.append(el("span", `⚠ Metadados: ${summary.failed} falhas`));
+      if (imageFailed) node.append(el("span", `⚠ Imagens: ${imageFailed} indisponíveis`));
+      continue;
     }
-    node.replaceChildren();
-    if (summary.done < summary.total) {
-      const circle = el("span", undefined, "metadata-circle");
-      circle.style.setProperty("--progress", `${100 * summary.done / summary.total}%`);
-      circle.setAttribute("role", "progressbar"); circle.setAttribute("aria-valuemin", "0");
-      circle.setAttribute("aria-valuemax", String(summary.total)); circle.setAttribute("aria-valuenow", String(summary.done));
-      circle.setAttribute("aria-label", "Metadados conferidos");
-      node.append(circle, el("span", `Conferindo metadados ${summary.done}/${summary.total}`));
-    } else {
-      node.append(el("span", summary.failed ? "⚠ Conferência concluída com falhas" : "✓ Verificado"));
+    for (const [label, done, total] of [["Metadados", summary.done, summary.total], ["Imagens", imageDone, images.length]]) {
+      const counter = el("span", undefined, "day-counter");
+      if (done < total) {
+        const circle = el("span", undefined, "metadata-circle");
+        circle.style.setProperty("--progress", `${100 * done / total}%`);
+        circle.setAttribute("role", "progressbar"); circle.setAttribute("aria-valuemin", "0");
+        circle.setAttribute("aria-valuemax", String(total)); circle.setAttribute("aria-valuenow", String(done));
+        circle.setAttribute("aria-label", label);
+        counter.append(circle);
+      }
+      counter.append(el("span", `${label} ${done}/${total}`)); node.append(counter);
     }
   }
 }

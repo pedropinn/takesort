@@ -17,3 +17,5 @@
 
 
 .day-metadata{display:inline-flex;align-items:center;gap:8px;font-size:.85rem;color:#235b43}.metadata-circle{display:inline-block;width:20px;height:20px;flex-shrink:0;border-radius:50%;background:conic-gradient(#235b43 var(--progress),#dce5df 0);position:relative}.metadata-circle::after{content:"";position:absolute;inset:4px;border-radius:50%;background:white}
+
+.day-metadata{flex-wrap:wrap;gap:12px}.day-counter{display:inline-flex;align-items:center;gap:6px}
