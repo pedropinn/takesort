@@ -109,6 +109,12 @@ Arquivos `.OSV` e nomes `CAM_<14 dígitos>_<sequência>_D` com extensão JPG, LR
 WAV ou OSV identificam `DJI 360` quando não há metadados ou atribuição manual.
 Os arquivos associados também recebem essa identificação; LRF isolado de outra
 câmera não é considerado DJI 360 só pela extensão.
+Nesses arquivos CAM/OSV, o código de modelo `OQ001` (sem distinção de
+maiúsculas/minúsculas) é exibido como `DJI 360` e usado nas associações e destinos.
+O campo `model` da API e os metadados originais preservam o código bruto.
+Outros modelos obtidos por metadados e câmeras atribuídas manualmente mantêm
+sua prioridade. As identificações pendentes, inclusive associações em cache,
+são recalculadas ao iniciar e ao Atualizar; arquivos já importados não são alterados.
 
 Temporários `.takesort-<id>` representam cópias ainda não finalizadas. Uma nova
 tentativa no mesmo destino reaproveita o temporário somente após verificar seu

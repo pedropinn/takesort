@@ -133,6 +133,17 @@ func metadata(ctx context.Context, path string) string {
 
 var dji360Name = regexp.MustCompile(`(?i)^CAM_[0-9]{14}_[0-9]+_D\.(JPG|LRF|WAV|OSV)$`)
 
+// cameraName translates the observed model code only for recognized DJI 360
+// files. The original metadata and explicit manual assignments stay untouched.
+func cameraName(path, model string) string {
+	if strings.EqualFold(strings.TrimSpace(model), "OQ001") {
+		if camera, _ := cameraFallback(path); camera == "DJI 360" {
+			return camera
+		}
+	}
+	return model
+}
+
 func cameraFallback(path string) (string, string) {
 	if strings.EqualFold(filepath.Ext(path), ".osv") {
 		return "DJI 360", "extensão"
@@ -148,7 +159,7 @@ func cameraFallback(path string) (string, string) {
 func (s *Service) identify() {
 	groups := map[string][]*File{}
 	for _, f := range s.state.Files {
-		if f.Status == "done" || f.Status == "missing" {
+		if f.Status == "done" || f.Status == "missing" || f.Status == "queued" || f.Status == "moving" {
 			continue
 		}
 		f.Camera = ""
@@ -158,7 +169,7 @@ func (s *Service) identify() {
 			f.Camera = f.Manual
 			f.CameraSource = "manual"
 		} else if f.Model != "" {
-			f.Camera = f.Model
+			f.Camera = cameraName(f.Path, f.Model)
 			f.CameraSource = "metadados"
 		}
 		key := f.Association
@@ -205,6 +216,7 @@ func (s *Service) identify() {
 		}
 		for _, f := range g {
 			if f.Camera == "" && f.AssociationCamera != "" && (!f.Detached || f.Association != "") {
+				f.AssociationCamera = cameraName(f.Path, f.AssociationCamera)
 				f.Camera = f.AssociationCamera
 				f.CameraSource = "associação"
 			}

@@ -124,6 +124,7 @@ func Open(input, media, data string, interval time.Duration, checks int) (*Servi
 				changed++
 			}
 		}
+		s.identify()
 		if err := s.save(); err != nil {
 			return nil, err
 		}
