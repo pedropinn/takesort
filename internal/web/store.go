@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,6 +24,7 @@ type File struct {
 	Modified          time.Time `json:"modified"`
 	FirstSeen         time.Time `json:"firstSeen"`
 	Date              string    `json:"date"`
+	DateSource        string    `json:"dateSource"`
 	Kind              string    `json:"kind"`
 	Model             string    `json:"model"`
 	Manual            string    `json:"manual"`
@@ -112,6 +114,22 @@ func Open(input, media, data string, interval time.Duration, checks int) (*Servi
 		}
 	} else if !os.IsNotExist(e) {
 		return nil, e
+	}
+	if b != nil {
+		changed := 0
+		for _, f := range s.state.Files {
+			before := f.Date
+			refreshDate(f)
+			if f.Date != before {
+				changed++
+			}
+		}
+		if err := s.save(); err != nil {
+			return nil, err
+		}
+		if changed > 0 {
+			slog.Info("pending CAM dates recalculated", "count", changed)
+		}
 	}
 	return s, nil
 }

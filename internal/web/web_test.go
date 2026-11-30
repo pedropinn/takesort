@@ -78,6 +78,7 @@ func TestLayoutsAndSuffix(t *testing.T) {
 	s := service(t)
 	f := add(t, s, "DSC.ARW")
 	f.Date = "2026-04-04"
+	f.DateSource = dateManual
 	f.Model = "ZV-E10"
 	s.identify()
 	p, e := s.plan(Options{IDs: []string{f.ID}, Layout: "type/camera", Descriptions: map[string]string{f.Date: "trilha guararema"}})
@@ -115,6 +116,7 @@ func TestDeadlinePersistsAndImportsDefault(t *testing.T) {
 	a := add(t, s, "A.OSV")
 	unknown := add(t, s, "A.odd")
 	a.Date = "2026-04-04"
+	a.DateSource = dateManual
 	a.FirstSeen = now
 	a.Model = "360"
 	s.state.Options = Options{Descriptions: map[string]string{a.Date: "ignored"}, Layout: "type/camera"}
@@ -313,6 +315,7 @@ func TestPublishFallbacks(t *testing.T) {
 			s := service(t)
 			f := add(t, s, "CAM_20261117030821_0061_D.LRF")
 			f.Date = "2026-11-17"
+			f.DateSource = dateManual
 			switch mode {
 			case "cross-device":
 				s.link = func(a, b string) error {
@@ -432,6 +435,7 @@ func TestRefreshRebuildsDerivedState(t *testing.T) {
 	manual := add(t, s, "manual.JPG")
 	manual.Manual = "Personal camera"
 	manual.Date = "2026-01-01"
+	manual.DateSource = dateManual
 	manual.Association = "my-group"
 	moving := add(t, s, "moving.mp4")
 	moving.Status = "moving"

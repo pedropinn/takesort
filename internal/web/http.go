@@ -112,6 +112,7 @@ func (s *Service) Handler() http.Handler {
 			}
 			if q.Date != nil {
 				f.Date = *q.Date
+				f.DateSource = dateManual
 			}
 			if q.Association == "link" {
 				f.AssociationCamera = ""

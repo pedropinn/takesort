@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/pinn/takesort/internal/classifier"
-	"github.com/pinn/takesort/internal/dateextract"
 )
 
 func kind(path string) string {
@@ -91,16 +90,14 @@ func (s *Service) scan() error {
 			if obs.Count >= s.checks && st.Size() > 0 && (old.Status == "unstable" || old.Status == "missing") {
 				old.Status = "pending"
 			}
+			refreshDate(old)
 			return nil
 		}
 		if obs.Count < s.checks || st.Size() == 0 {
 			return nil
 		}
-		date := st.ModTime()
-		if t, ok := dateextract.ExtractDate(d.Name()); ok {
-			date = t
-		}
-		f := &File{ID: newID(), Path: rel, Size: st.Size(), Modified: st.ModTime(), FirstSeen: s.now(), Date: date.Format("2006-01-02"), Kind: kind(path), Status: "pending"}
+		date, source := automaticDate(rel, st.ModTime())
+		f := &File{ID: newID(), Path: rel, Size: st.Size(), Modified: st.ModTime(), FirstSeen: s.now(), Date: date, DateSource: source, Kind: kind(path), Status: "pending"}
 		s.state.Files[f.ID] = f
 		return nil
 	})

@@ -154,3 +154,18 @@ dia, JPEG em `photos/jpeg`, RAW em `photos/raw`, áudios em `audio` e proxies em
 `proxy`. Cada dia permanece separado. As opções e descrições do modal custom
 não alteram o rascunho default. Selecionar parte de um dia importa somente os
 arquivos selecionados. O vencimento automático continua sem descrições.
+
+## Datas de gravação
+
+Arquivos com nomes `CAM_<14 dígitos>_...` e `DJI_<14 dígitos>_...` usam a data
+no nome, independentemente da extensão. Por exemplo, WAV, OSV e LRF com o
+nome-base `CAM_20261119105342_0077_D` pertencem a `2026-11-19`, sem conversão
+de fuso. Quando não há data válida no nome, novas entradas usam a modificação.
+Isso vale tanto para a interface quanto para a imagem automática.
+
+O estado e a API registram `dateSource`: `filename`, `modtime`, `manual` ou
+`legacy`. Datas automáticas são recalculadas no reexame; correções manuais
+explícitas são preservadas após Atualizar e reiniciar. Na migração do estado
+antigo, somente CAM pendentes com data válida no nome são corrigidos. Outros
+registros legados mantêm suas datas, pois não havia indicação de edição manual.
+Prazos, movimentações em andamento e arquivos já importados não são alterados.

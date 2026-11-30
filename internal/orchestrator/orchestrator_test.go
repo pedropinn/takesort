@@ -317,3 +317,28 @@ func TestProcessFile_DJIProxyFileRoutedByFilenameDate(t *testing.T) {
 	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-02-18", "proxy", "DJI_20260218094732_0004_D.mp4"))
 	assert.NoFileExists(t, srcFile)
 }
+
+func TestCAMFormatsUseFilenameDateInAutomaticMode(t *testing.T) {
+	for _, c := range []struct{ name, dest string }{
+		{"CAM_20261119105342_0077_D.OSV", "CAM_20261119105342_0077_D.OSV"},
+		{"CAM_20261119105342_0077_D.WAV", "audio/CAM_20261119105342_0077_D.WAV"},
+		{"CAM_20261119105342_0077_D.LRF", "proxy/CAM_20261119105342_0077_D.mp4"},
+		{"CAM_20261119105342_0077_D.JPG", "photos/jpeg/CAM_20261119105342_0077_D.JPG"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := t.TempDir()
+			watch := filepath.Join(root, "in")
+			media := filepath.Join(root, "media")
+			conflicts := filepath.Join(watch, "conflicts")
+			require.NoError(t, os.MkdirAll(watch, 0750))
+			src := filepath.Join(watch, c.name)
+			require.NoError(t, os.WriteFile(src, []byte("test CAM media"), 0640))
+			wrong := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+			require.NoError(t, os.Chtimes(src, wrong, wrong))
+			orch := newTestOrchestrator(media, watch, conflicts, filepath.Join(conflicts, "errors"))
+			require.NoError(t, orch.ProcessFile(src))
+			assert.FileExists(t, filepath.Join(media, "2026", "2026-11-19", c.dest))
+			assert.NoFileExists(t, src)
+		})
+	}
+}

@@ -15,9 +15,11 @@ func TestCustomCombinations(t *testing.T) {
 					s := service(t)
 					a := add(t, s, "first.JPG")
 					a.Date = "2026-05-31"
+					a.DateSource = dateManual
 					a.Manual = "DJI 360"
 					b := add(t, s, "second.ARW")
 					b.Date = "2026-06-01"
+					b.DateSource = dateManual
 					b.Manual = "ZV-E10"
 					s.identify()
 					o := Options{IDs: []string{b.ID, a.ID}, Custom: &CustomOptions{MergeDays: merge, ExactDays: exact, SeparateCameras: camera, Description: "xpto"}, Descriptions: map[string]string{a.Date: "day one", b.Date: "day two"}}
@@ -60,6 +62,7 @@ func TestCustomMediaTypesAndDefault(t *testing.T) {
 	for _, name := range []string{"A.mp4", "B.JPG", "C.ARW", "D.WAV", "E.LRF"} {
 		f := add(t, s, name)
 		f.Date = "2026-05-31"
+		f.DateSource = dateManual
 		p, e := s.plan(Options{IDs: []string{f.ID}, Custom: &CustomOptions{}})
 		if e != nil {
 			t.Fatal(e)
@@ -92,7 +95,9 @@ func TestCustomYearsCorrectionsAndConflicts(t *testing.T) {
 	a := add(t, s, "a.JPG")
 	b := add(t, s, "b.JPG")
 	a.Date = "2026-05-31"
+	a.DateSource = dateManual
 	b.Date = "2027-05-31"
+	b.DateSource = dateManual
 	o := Options{IDs: []string{b.ID, a.ID}, Custom: &CustomOptions{MergeDays: true, ExactDays: true}}
 	if _, e := s.plan(o); e == nil {
 		t.Fatal("accepted ambiguous MM-DD")
@@ -117,6 +122,7 @@ func TestCustomYearsCorrectionsAndConflicts(t *testing.T) {
 	}
 	c := add(t, s, "card/a.JPG")
 	c.Date = a.Date
+	c.DateSource = dateManual
 	o.IDs = []string{a.ID, c.ID}
 	o.Custom.ExactDays = false
 	p, e = s.plan(o)
