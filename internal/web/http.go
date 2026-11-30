@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/pinn/takesort/internal/capturedate"
 	"io"
 	"io/fs"
 	"net/http"
@@ -43,6 +44,27 @@ func (s *Service) Handler() http.Handler {
 	static, _ := fs.Sub(assets, "assets")
 	mux.Handle("/", http.FileServer(http.FS(static)))
 	mux.HandleFunc("GET /api/files", func(w http.ResponseWriter, r *http.Request) { s.mu.Lock(); defer s.mu.Unlock(); jsonReply(w, s.state) })
+	mux.HandleFunc("GET /api/notifications", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		n := s.state.Notifications
+		if n == nil {
+			n = []Notification{}
+		}
+		jsonReply(w, n)
+	})
+	mux.HandleFunc("POST /api/notifications/read", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for i := range s.state.Notifications {
+			s.state.Notifications[i].Read = true
+		}
+		if e := s.save(); e != nil {
+			http.Error(w, e.Error(), 500)
+			return
+		}
+		jsonReply(w, map[string]bool{"ok": true})
+	})
 	mux.HandleFunc("POST /api/refresh", func(w http.ResponseWriter, r *http.Request) {
 		if err := s.refresh(); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -111,6 +133,11 @@ func (s *Service) Handler() http.Handler {
 				f.Manual = *q.Camera
 			}
 			if q.Date != nil {
+				previous := f.CaptureTime
+				if f.DateSource == dateModtime || f.DateSource == dateLegacy {
+					previous = time.Time{}
+				}
+				f.CaptureTime = capturedate.Manual(*q.Date, previous, f.Path)
 				f.Date = *q.Date
 				f.DateSource = dateManual
 			}

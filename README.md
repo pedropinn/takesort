@@ -167,17 +167,38 @@ dia, JPEG em `photos/jpeg`, RAW em `photos/raw`, áudios em `audio` e proxies em
 não alteram o rascunho default. Selecionar parte de um dia importa somente os
 arquivos selecionados. O vencimento automático continua sem descrições.
 
-## Datas de gravação
+## Datas de gravação e edição em lote
 
-Arquivos com nomes `CAM_<14 dígitos>_...` e `DJI_<14 dígitos>_...` usam a data
-no nome, independentemente da extensão. Por exemplo, WAV, OSV e LRF com o
-nome-base `CAM_20261119105342_0077_D` pertencem a `2026-11-19`, sem conversão
-de fuso. Quando não há data válida no nome, novas entradas usam a modificação.
-Isso vale tanto para a interface quanto para a imagem automática.
+Selecione fotos, vídeos ou proxies e use **Editar data**, junto aos controles de
+seleção. Áudios e outros tipos não são alterados pelo editor. A edição muda o dia
+na fila e nas pastas; os metadados são gravados somente na importação. O horário
+original é preservado, usando o nome DJI/CAM quando necessário e 00:00:00 quando
+não houver horário conhecido. Cancelar não modifica a seleção.
 
-O estado e a API registram `dateSource`: `filename`, `modtime`, `manual` ou
-`legacy`. Datas automáticas são recalculadas no reexame; correções manuais
-explícitas são preservadas após Atualizar e reiniciar. Na migração do estado
-antigo, somente CAM pendentes com data válida no nome são corrigidos. Outros
-registros legados mantêm suas datas, pois não havia indicação de edição manual.
-Prazos, movimentações em andamento e arquivos já importados não são alterados.
+Na web (default, custom e após 30 dias) e no daemon, fotos e vídeos usam a
+prioridade: correção manual, metadados válidos de captura, nome DJI/CAM e por
+último modificação. A leitura de datas termina antes da revisão dos destinos.
+Áudios mantêm as regras anteriores. Datas manuais sobrevivem a Atualizar e reiniciar.
+O campo `dateSource` também admite `metadata`; `captureTime` guarda data e hora.
+Offsets explícitos são preservados; timestamps sem fuso usam TZ, por padrão
+America/Sao_Paulo. Os campos QuickTime de criação são escritos em UTC.
+
+Quando a data vem do nome, a importação preenche os metadados de captura ausentes.
+Uma correção manual substitui os campos de captura compatíveis. Não são gravadas
+as datas derivadas apenas da modificação. JPEG, DNG, ARW e contêineres MP4/MOV
+compatíveis usam ExifTool; OSV/LRF/LRV dependem do formato real detectado, não da
+extensão. Não há sidecars ou transcodificação.
+
+A escrita usa uma cópia independente e verificada, mesmo no mesmo filesystem;
+é necessário espaço para essa cópia. A origem permanece intacta até a verificação
+e publicação do resultado sem sobrescrita. O estado distingue os hashes da
+origem e do resultado para recuperação. Se o formato não aceitar escrita ou o
+ExifTool falhar, a cópia alterada é descartada e os bytes originais são importados
+com aviso. Falhas de cópia/publicação/verificação preservam a origem para revisão.
+Arquivos já importados e movimentações em andamento não são migrados.
+
+O **sininho** à direita da navbar reúne os últimos 200 avisos de metadados da web,
+com contador de não lidas e **Marcar todas como lidas**. O histórico persiste em
+/state e a leitura é compartilhada entre navegadores. O daemon separado registra
+os avisos no log. A API oferece GET /api/notifications e POST
+/api/notifications/read; GET /api/files também inclui o histórico.

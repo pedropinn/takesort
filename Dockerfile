@@ -24,7 +24,7 @@ ENTRYPOINT ["/usr/local/bin/takesort-web"]
 # Stage 2: Minimal runtime image
 FROM alpine:3.21 AS automatic
 
-RUN apk add --no-cache tzdata
+RUN apk add --no-cache tzdata exiftool
 
 COPY --from=builder /bin/takesort /usr/local/bin/takesort
 

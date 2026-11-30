@@ -1,6 +1,7 @@
 package web
 
 import (
+	"github.com/pinn/takesort/internal/capturedate"
 	"path/filepath"
 	"strings"
 	"time"
@@ -33,7 +34,7 @@ func refreshDate(f *File) {
 	default:
 		return
 	}
-	if f.DateSource == dateManual {
+	if f.DateSource == "metadata" || f.DateSource == dateManual {
 		return
 	}
 	if f.DateSource == dateLegacy {
@@ -45,4 +46,22 @@ func refreshDate(f *File) {
 		}
 	}
 	f.Date, f.DateSource = automaticDate(f.Path, f.Modified)
+}
+
+func (s *Service) resolveDate(f *File, path string) {
+	if !capturedate.Eligible(path) || f.DateRead {
+		return
+	}
+	t, source := capturedate.Resolve(s.moveContext(), path, f.Modified)
+	if f.DateSource == dateManual {
+		if source == "modtime" {
+			t = time.Time{}
+		}
+		f.CaptureTime = capturedate.Manual(f.Date, t, path)
+	} else {
+		f.Date = t.Format("2006-01-02")
+		f.DateSource = source
+		f.CaptureTime = t
+	}
+	f.DateRead = true
 }

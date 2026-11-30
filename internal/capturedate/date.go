@@ -1,0 +1,131 @@
+// Package capturedate reads capture dates and edits only independent staging copies.
+package capturedate
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+var filename = regexp.MustCompile(`(?i)^(?:DJI|CAM)_(\d{14})_`)
+
+func Eligible(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".jpg", ".jpeg", ".dng", ".arw", ".mp4", ".mov", ".osv", ".lrf", ".lrv":
+		return true
+	}
+	return false
+}
+func Location() *time.Location {
+	if zone := os.Getenv("TZ"); zone != "" {
+		if loc, e := time.LoadLocation(zone); e == nil {
+			return loc
+		}
+	}
+	if time.Local != time.UTC {
+		return time.Local
+	}
+	l, err := time.LoadLocation("America/Sao_Paulo")
+	if err == nil {
+		return l
+	}
+	return time.FixedZone("BRT", -3*3600)
+}
+func Parse(value string) (time.Time, bool) {
+	for _, layout := range []string{"2006:01:02 15:04:05.999999999Z07:00", "2006:01:02 15:04:05Z07:00", "2006:01:02 15:04:05.999999999", "2006:01:02 15:04:05", time.RFC3339} {
+		if t, e := time.ParseInLocation(layout, value, Location()); e == nil && t.Year() > 1 {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+func FromName(path string) (time.Time, bool) {
+	m := filename.FindStringSubmatch(filepath.Base(path))
+	if m == nil {
+		return time.Time{}, false
+	}
+	t, e := time.ParseInLocation("20060102150405", m[1], Location())
+	return t, e == nil
+}
+func Read(ctx context.Context, path string) (time.Time, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	b, e := exec.CommandContext(ctx, "exiftool", "-j", "-G1", "-s", "-api", "QuickTimeUTC=1", "-DateTimeOriginal", "-CreateDate", "-CreationDate", "-OffsetTimeOriginal", "-FileType", path).Output()
+	if e != nil {
+		return time.Time{}, "", e
+	}
+	var rows []map[string]any
+	if e = json.Unmarshal(b, &rows); e != nil || len(rows) == 0 {
+		return time.Time{}, "", fmt.Errorf("metadados inválidos")
+	}
+	row := rows[0]
+	typ, _ := row["File:FileType"].(string)
+	for _, key := range []string{"ExifIFD:DateTimeOriginal", "XMP-exif:DateTimeOriginal", "Keys:CreationDate", "ExifIFD:CreateDate", "XMP-xmp:CreateDate", "QuickTime:CreateDate"} {
+		value, _ := row[key].(string)
+		if strings.HasPrefix(key, "ExifIFD:") && len(value) == 19 {
+			if offset, ok := row["ExifIFD:OffsetTimeOriginal"].(string); ok {
+				value += offset
+			}
+		}
+		if t, ok := Parse(value); ok {
+			return t, typ, nil
+		}
+	}
+	return time.Time{}, typ, nil
+}
+func Resolve(ctx context.Context, path string, modified time.Time) (time.Time, string) {
+	if Eligible(path) {
+		if t, _, e := Read(ctx, path); e == nil && !t.IsZero() {
+			return t, "metadata"
+		}
+	}
+	if t, ok := FromName(path); ok {
+		return t, "filename"
+	}
+	return modified, "modtime"
+}
+func Manual(day string, previous time.Time, path string) time.Time {
+	if previous.IsZero() {
+		previous, _ = FromName(path)
+	}
+	loc := Location()
+	if !previous.IsZero() {
+		loc = previous.Location()
+	}
+	t, _ := time.ParseInLocation("2006-01-02", day, loc)
+	return time.Date(t.Year(), t.Month(), t.Day(), previous.Hour(), previous.Minute(), previous.Second(), 0, loc)
+}
+
+// Write must only receive a private copy. In-place writing preserves journal identity.
+func Write(ctx context.Context, path string, date time.Time) error {
+	_, typ, e := Read(ctx, path)
+	if e != nil {
+		return e
+	}
+	stamp := date.Format("2006:01:02 15:04:05")
+	args := []string{"-overwrite_original_in_place", "-P"}
+	switch typ {
+	case "JPEG", "DNG", "ARW":
+		args = append(args, "-EXIF:DateTimeOriginal="+stamp, "-EXIF:CreateDate="+stamp, "-EXIF:OffsetTimeOriginal="+date.Format("-07:00"), "-XMP-exif:DateTimeOriginal="+date.Format("2006:01:02 15:04:05-07:00"), "-XMP-xmp:CreateDate="+date.Format("2006:01:02 15:04:05-07:00"))
+	case "MP4", "MOV":
+		args = append(args, "-QuickTime:CreateDate="+date.UTC().Format("2006:01:02 15:04:05"), "-QuickTime:TrackCreateDate="+date.UTC().Format("2006:01:02 15:04:05"), "-QuickTime:MediaCreateDate="+date.UTC().Format("2006:01:02 15:04:05"), "-Keys:CreationDate="+date.Format("2006:01:02 15:04:05-07:00"), "-XMP-exif:DateTimeOriginal="+date.Format("2006:01:02 15:04:05-07:00"))
+	default:
+		return fmt.Errorf("formato %s sem suporte à gravação de data", typ)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	if b, e := exec.CommandContext(ctx, "exiftool", append(args, path)...).CombinedOutput(); e != nil {
+		return fmt.Errorf("ExifTool: %s: %w", strings.TrimSpace(string(b)), e)
+	}
+	got, _, e := Read(ctx, path)
+	if e != nil || got.IsZero() || !got.Equal(date) {
+		return fmt.Errorf("data gravada não pôde ser verificada")
+	}
+	return nil
+}

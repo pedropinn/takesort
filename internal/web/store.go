@@ -18,6 +18,10 @@ import (
 )
 
 type File struct {
+	CaptureTime       time.Time    `json:"captureTime,omitempty"`
+	DateRead          bool         `json:"dateRead"`
+	OutputDigest      string       `json:"outputDigest,omitempty"`
+	MetadataWarning   string       `json:"metadataWarning,omitempty"`
 	Attempt           *MoveAttempt `json:"moveAttempt,omitempty"`
 	AssociationCamera string       `json:"associationCamera"`
 	ID                string       `json:"id"`
@@ -56,9 +60,17 @@ type Options struct {
 	Subfolder    string            `json:"subfolder"`
 	Layout       string            `json:"layout"`
 }
+type Notification struct {
+	ID      string    `json:"id"`
+	File    string    `json:"file"`
+	Message string    `json:"message"`
+	Created time.Time `json:"created"`
+	Read    bool      `json:"read"`
+}
 type State struct {
-	Files   map[string]*File `json:"files"`
-	Options Options          `json:"options"`
+	Notifications []Notification   `json:"notifications"`
+	Files         map[string]*File `json:"files"`
+	Options       Options          `json:"options"`
 }
 type observation struct {
 	Size     int64

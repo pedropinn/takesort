@@ -72,6 +72,7 @@ function syncSelection() {
     box.indeterminate = count > 0 && count < ids.length;
     box.disabled = ids.length === 0;
   }
+  $("edit-date").disabled = !dateFiles().length;
   const count = chosenFiles().length;
   $("selection-count").textContent = count ? `${count} arquivo${count === 1 ? "" : "s"} selecionado${count === 1 ? "" : "s"}` : "Nenhum arquivo selecionado";
 }
@@ -111,7 +112,7 @@ async function load(initial = false) {
     // New imports start with the three optional divisions unchecked.
     $("subfolder").value = state.options.subfolder || "";
   }
-  render();
+  render(); renderNotifications();
 }
 function render() {
   const focusedToggle = document.activeElement?.matches(".day-toggle") ? document.activeElement.id : null;
@@ -253,7 +254,31 @@ $("exact-days").onchange = invalidate;
 $("separate-cameras").onchange = invalidate;
 $("subfolder").oninput = invalidate;
 action("camera", () => update({camera: $("camera-input").value}));
-action("date", () => { if (!$("date-input").value) throw Error("Informe a data."); return update({date: $("date-input").value}); });
+function dateFiles() { return chosenFiles().filter(f => ["photos", "videos", "proxy"].includes(f.kind)); }
+action("edit-date", () => {
+ const files=dateFiles(); if(!files.length) return;
+ $("date-summary").textContent=`${files.length} de ${chosenFiles().length} arquivos selecionados serão alterados. Áudios e outros tipos ficam fora da edição.`;
+ $("date-input").value=files.every(f=>f.date===files[0].date)?files[0].date:""; $("date-error").textContent=""; $("date-dialog").showModal();
+});
+action("cancel-date",()=>$("date-dialog").close());
+action("apply-date",async()=>{
+ if(!$("date-input").reportValidity()) return;
+ $("apply-date").disabled=true;
+ try { await api("update",{ids:dateFiles().map(f=>f.id),date:$("date-input").value});invalidate();await load();$("date-dialog").close(); }
+ catch(e){$("date-error").textContent=e.message;}finally{$("apply-date").disabled=false;}
+});
+$("date-dialog").addEventListener("close",()=>$("edit-date").focus());
+function renderNotifications(){
+ const notices=state.notifications||[], unread=notices.filter(n=>!n.read).length;
+ $("unread-count").textContent=unread||"";$("notifications").setAttribute("aria-label",`Notificações, ${unread} não lidas`);
+ const root=$("notifications-list");root.replaceChildren();
+ if(!notices.length) root.append(el("p","Nenhuma notificação."));
+ for(const n of [...notices].reverse()){const item=el("article");item.append(el("strong",n.file),el("p",n.message),el("small",`${new Date(n.created).toLocaleString()} · ${n.read?"Lida":"Não lida"}`));root.append(item);}
+}
+action("notifications",async()=>{state.notifications=await api("notifications");renderNotifications();$("notifications-dialog").showModal();});
+action("close-notifications",()=>$("notifications-dialog").close());
+action("read-notifications",async()=>{await api("notifications/read",{});state.notifications=await api("notifications");renderNotifications();});
+$("notifications-dialog").addEventListener("close",()=>$("notifications").focus());
 action("link", () => update({association: "link"}));
 action("unlink", () => update({association: "unlink"}));
 action("plan", async () => {
@@ -285,4 +310,4 @@ action("refresh", async () => {
   finally { $("refresh").disabled = false; }
 });
 load(true).catch(report);
-setInterval(() => { if (!dialog.open && !document.querySelector("input:focus")) load().catch(report); }, 10000);
+setInterval(() => { if (!document.querySelector("dialog[open]") && !document.querySelector("input:focus")) load().catch(report); }, 10000);

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/pinn/takesort/internal/capturedate"
 	"github.com/pinn/takesort/internal/classifier"
 	"github.com/pinn/takesort/internal/debounce"
 	"github.com/pinn/takesort/internal/logmsg"
@@ -157,6 +158,11 @@ func (o *Orchestrator) ProcessFile(path string) error {
 		fileDate = info.ModTime()
 		dateSource = "modtime"
 	}
+	if capturedate.Eligible(path) {
+		if info, e := os.Stat(path); e == nil {
+			fileDate, dateSource = capturedate.Resolve(context.Background(), path, info.ModTime())
+		}
+	}
 	logger.Info(logmsg.FileDateResolved, "date", fileDate.Format("2006-01-02"), "source", dateSource)
 
 	// 6. Build dest path
@@ -174,6 +180,14 @@ func (o *Orchestrator) ProcessFile(path string) error {
 	if o.deps.Conflict.HasConflict(destFile) {
 		logger.Warn(logmsg.FileConflictDetected, "dest", destFile)
 		return o.deps.Conflict.MoveToConflicts(path, o.deps.ConflictDir)
+	}
+
+	if capturedate.Eligible(path) && dateSource == "filename" {
+		warning, err := capturedate.Import(context.Background(), path, destFile, fileDate)
+		if warning != "" {
+			logger.Warn(warning)
+		}
+		return err
 	}
 
 	// 8-9. Move proxy

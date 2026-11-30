@@ -81,6 +81,7 @@ func (s *Service) scan() error {
 				old.Size = st.Size()
 				old.Modified = st.ModTime()
 				old.MetadataRead = false
+				old.DateRead = false
 				old.Model = ""
 				old.Status = "unstable"
 			}
@@ -91,6 +92,9 @@ func (s *Service) scan() error {
 				old.Status = "pending"
 			}
 			refreshDate(old)
+			if obs.Count >= s.checks && (old.Status == "pending" || old.Status == "error") {
+				s.resolveDate(old, path)
+			}
 			return nil
 		}
 		if obs.Count < s.checks || st.Size() == 0 {
@@ -98,6 +102,7 @@ func (s *Service) scan() error {
 		}
 		date, source := automaticDate(rel, st.ModTime())
 		f := &File{ID: newID(), Path: rel, Size: st.Size(), Modified: st.ModTime(), FirstSeen: s.now(), Date: date, DateSource: source, Kind: kind(path), Status: "pending"}
+		s.resolveDate(f, path)
 		s.state.Files[f.ID] = f
 		return nil
 	})
@@ -280,6 +285,7 @@ func (s *Service) refresh() error {
 		}
 		f.Model = ""
 		f.MetadataRead = false
+		f.DateRead = false
 		f.AssociationCamera = ""
 		if f.Status == "pending" || f.Status == "unstable" || f.Status == "error" {
 			f.Error = ""

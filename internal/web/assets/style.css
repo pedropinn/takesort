@@ -8,3 +8,5 @@
 .chevron{display:block;width:10px;height:10px;border-top:2px solid currentColor;border-right:2px solid currentColor;transform:rotate(45deg)}.day-toggle[aria-expanded=true] .chevron{transform:rotate(135deg)}
 
 .navbar{flex-wrap:wrap;gap:16px}.navbar-right{display:flex;align-items:center;gap:12px;margin-left:auto}@media(max-width:600px){.navbar{gap:12px}.navbar-right{gap:8px}}
+
+#notifications{display:inline-flex;align-items:center;gap:4px;min-height:40px}#notifications-list article{overflow-wrap:anywhere}.navbar-right{flex-wrap:wrap;justify-content:flex-end}#notifications-list small{letter-spacing:0}

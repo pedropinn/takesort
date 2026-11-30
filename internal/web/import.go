@@ -42,6 +42,13 @@ func (s *Service) plan(o Options) ([]PlanItem, error) {
 			return nil, e
 		}
 	}
+	for _, id := range o.IDs {
+		if f := s.state.Files[id]; f != nil && (f.Status == "pending" || f.Status == "error") {
+			if path, e := safePath(s.input, f.Path); e == nil {
+				s.resolveDate(f, path)
+			}
+		}
+	}
 	firstDay, err := s.customFirstDay(o)
 	if err != nil {
 		return nil, err
@@ -176,7 +183,7 @@ func (s *Service) execute(f *File) (result error) {
 			dst, dstErr := safePath(s.media, f.Destination)
 			if srcErr == nil && dstErr == nil {
 				if _, err := os.Stat(src); os.IsNotExist(err) {
-					if sum, err := digest(dst); err == nil && sum == f.Digest {
+					if sum, err := digest(dst); err == nil && sum == f.resultDigest() {
 						f.Status, f.Error, f.Attempt = "done", "", nil
 						result = s.persist(f)
 						return
@@ -204,7 +211,7 @@ func (s *Service) execute(f *File) (result error) {
 			return de
 		}
 		d, de := digest(dst)
-		if de == nil && d == f.Digest {
+		if de == nil && d == f.resultDigest() {
 			f.Status = "done"
 			f.Attempt = nil
 			return s.persist(f)
@@ -235,7 +242,14 @@ func (s *Service) execute(f *File) (result error) {
 		return e
 	}
 	if f.Attempt != nil {
-		return errors.New("importação interrompida; tentativa cancelada")
+		// A transformed destination journaled before a crash can be finalized only
+		// when both its identity and result digest still match our publication.
+		st, statErr := os.Lstat(dst)
+		sum, sumErr := digest(dst)
+		rel, _ := filepath.Rel(s.media, dst)
+		if f.OutputDigest == "" || statErr != nil || sumErr != nil || sum != f.OutputDigest || f.Attempt.Files[rel] != fileIdentity(st) {
+			return errors.New("importação interrompida; tentativa cancelada")
+		}
 	}
 	if err := s.moveContext().Err(); err != nil {
 		return err
@@ -244,6 +258,7 @@ func (s *Service) execute(f *File) (result error) {
 		if _, e = os.Lstat(dst); !os.IsNotExist(e) {
 			return errors.New("destino já existe")
 		}
+		f.OutputDigest = ""
 		f.Digest, e = digestContext(s.moveContext(), src)
 		if e != nil {
 			return e
@@ -262,7 +277,7 @@ func (s *Service) execute(f *File) (result error) {
 			return e
 		}
 		// Hard links remain the fast path on compatible filesystems.
-		if e = s.publish(src, dst, f); e != nil {
+		if e = s.publishWithDate(src, dst, f); e != nil {
 			return e
 		}
 		if e = syncDir(filepath.Dir(dst)); e != nil {
@@ -274,7 +289,7 @@ func (s *Service) execute(f *File) (result error) {
 	}
 	if _, err := os.Stat(src); os.IsNotExist(err) {
 		sum, err := digest(dst)
-		if err != nil || sum != f.Digest {
+		if err != nil || sum != f.resultDigest() {
 			return errors.New("movimentação requer revisão; destino preservado")
 		}
 		f.Status = "done"
@@ -290,11 +305,11 @@ func (s *Service) execute(f *File) (result error) {
 	if e != nil {
 		return e
 	}
-	if a != f.Digest || b != f.Digest {
+	if a != f.Digest || b != f.resultDigest() {
 		return errors.New("conteúdo mudou; origem preservada")
 	}
 	temp := filepath.Join(filepath.Dir(dst), ".takesort-"+f.ID)
-	if sum, err := digest(temp); err == nil && sum == f.Digest {
+	if sum, err := digest(temp); err == nil && sum == f.resultDigest() {
 		if err = os.Remove(temp); err != nil {
 			return err
 		}
@@ -324,6 +339,20 @@ func (s *Service) persist(f *File) error {
 		}
 	}
 	s.state.Files[f.ID] = &copy
+	if f.MetadataWarning != "" {
+		found := false
+		for _, n := range s.state.Notifications {
+			if n.ID == f.ID {
+				found = true
+			}
+		}
+		if !found {
+			s.state.Notifications = append(s.state.Notifications, Notification{ID: f.ID, File: f.Path, Message: f.MetadataWarning, Created: s.now()})
+			if len(s.state.Notifications) > 200 {
+				s.state.Notifications = s.state.Notifications[len(s.state.Notifications)-200:]
+			}
+		}
+	}
 	return s.save()
 }
 
