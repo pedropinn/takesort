@@ -2,6 +2,7 @@ const statuses = {pending: "Aguardando revisão", unstable: "Aguardando cópia",
 const $ = id => document.getElementById(id);
 let state = {files: {}, options: {}}, selected = new Set(), descriptions = {}, mergedDescription = "", planned = null, loadVersion = 0, planVersion = 0;
 let selectionBoxes = [], importMode = "custom", defaultDescriptions = {};
+const expandedDays = new Set();
 const dialog = $("custom-dialog");
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -60,6 +61,7 @@ async function load(initial = false) {
   render();
 }
 function render() {
+  const focusedToggle = document.activeElement?.matches(".day-toggle") ? document.activeElement.id : null;
   const root = $("files"); root.replaceChildren(); selectionBoxes = [];
   const files = Object.values(state.files).filter(f => f.status !== "done").sort((a, b) => a.date.localeCompare(b.date) || a.path.localeCompare(b.path));
   selectionBox(files.filter(f => f.kind !== "unknown"), $("select-all"));
@@ -69,12 +71,31 @@ function render() {
   for (const [day, list] of Object.entries(days)) {
     const article = el("article"), head = el("div", undefined, "day"), dayLabel = el("label");
     dayLabel.append(selectionBox(list), el("span", day));
-    head.append(dayLabel, el("span", `${list.length} arquivos`, "hint")); article.append(head);
+    const heading = el("div", undefined, "day-heading"), toggle = el("button", undefined, "day-toggle");
+    const content = el("div", undefined, "day-content"), icon = el("span");
+    toggle.type = "button"; toggle.id = `day-toggle-${day}`;
+    content.id = `day-content-${day}`;
+    icon.setAttribute("aria-hidden", "true"); toggle.append(icon);
+    toggle.setAttribute("aria-controls", content.id);
+    function syncExpanded() {
+      const expanded = expandedDays.has(day);
+      content.hidden = !expanded;
+      icon.textContent = expanded ? "˅" : "›";
+      toggle.setAttribute("aria-expanded", String(expanded));
+      toggle.setAttribute("aria-label", `${expanded ? "Recolher" : "Expandir"} dia ${day}`);
+    }
+    toggle.onclick = () => {
+      if (expandedDays.has(day)) expandedDays.delete(day); else expandedDays.add(day);
+      syncExpanded();
+    };
+    syncExpanded();
+    heading.append(dayLabel, toggle);
+    head.append(heading, el("span", `${list.length} arquivos`, "hint")); article.append(head, content);
     const groups = {};
     for (const file of list) (groups[`${file.camera || "Câmera não identificada"} · ${file.kind}`] ??= []).push(file);
     for (const [name, group] of Object.entries(groups)) {
       const title = el("label", undefined, "group");
-      title.append(selectionBox(group), el("strong", `${name} (${group.length})`)); article.append(title);
+      title.append(selectionBox(group), el("strong", `${name} (${group.length})`)); content.append(title);
       const grid = el("div", undefined, "grid");
       for (const file of group) {
         const card = el("div", undefined, "file"), label = el("label");
@@ -88,11 +109,12 @@ function render() {
         if (file.error) card.append(el("p", file.error, "error"));
         grid.append(card);
       }
-      article.append(grid);
+      content.append(grid);
     }
     root.append(article);
   }
   syncSelection();
+  if (focusedToggle) $(focusedToggle)?.focus({preventScroll: true});
 }
 function renderDescriptions() {
   const root = $("day-descriptions"); root.replaceChildren();
