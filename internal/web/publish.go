@@ -52,6 +52,11 @@ func copyExclusiveContext(ctx context.Context, src, dst string, modifiedFile *Fi
 			return err
 		}
 	}
+	info, statErr := in.Stat()
+	if statErr != nil {
+		return statErr
+	}
+	ctx = phaseContext(ctx, "copying", info.Size())
 	if _, err = io.Copy(out, contextReader{ctx, in}); err != nil {
 		return err
 	}
@@ -104,7 +109,7 @@ func (s *Service) publish(src, dst string, f *File) error {
 			return fmt.Errorf("temporário divergente preservado para revisão: %s", temp)
 		}
 	} else if os.IsNotExist(e) {
-		if e = copyExclusiveContext(s.moveContext(), src, temp, f, func() error { return s.own(f, temp) }); e != nil {
+		if e = copyExclusiveContext(s.contextFor(f), src, temp, f, func() error { return s.own(f, temp) }); e != nil {
 			return e
 		}
 	} else {
@@ -121,7 +126,7 @@ func (s *Service) publish(src, dst string, f *File) error {
 			}
 			// The exclusive fallback may expose an incomplete destination after a crash.
 			// Recovery verifies its digest and never removes the source on mismatch.
-			if err = copyExclusiveContext(s.moveContext(), temp, dst, f, func() error { return s.own(f, dst) }); err != nil {
+			if err = copyExclusiveContext(s.contextFor(f), temp, dst, f, func() error { return s.own(f, dst) }); err != nil {
 				return err
 			}
 		}

@@ -13,6 +13,9 @@ function el(tag, text, cls) {
   if (cls) node.className = cls;
   return node;
 }
+function formatSize(bytes) {
+ const gb=bytes>=1024**3;return `${new Intl.NumberFormat("pt-BR",{minimumFractionDigits:1,maximumFractionDigits:1}).format(bytes/(gb?1024**3:1024**2))} ${gb?"GB":"MB"}`;
+}
 function previewKey(file) { return `${file.id}:${file.modified}`; }
 function previewFor(file) {
   const key = previewKey(file);
@@ -154,7 +157,7 @@ function render() {
       for (const file of group) {
         const card = el("div", undefined, "file"), label = el("label");
         label.append(selectionBox([file]), el("span", file.path)); card.append(label);
-        card.append(previewFor(file), el("small", `${(file.size / 1048576).toFixed(1)} MB · ${statuses[file.status] || file.status}`));
+        card.append(previewFor(file), el("small", `${formatSize(file.size)} · ${statuses[file.status] || file.status}`));
         const remaining = Math.max(0, Math.ceil((new Date(file.firstSeen).getTime() + 30 * 86400000 - Date.now()) / 86400000));
         card.append(el("small", `${remaining} dias até importação padrão · ${file.cameraSource || "sem identificação"}`));
         if (file.conflict) card.append(el("p", "Câmeras divergentes na associação", "error"));
@@ -184,7 +187,7 @@ function renderDescriptions() {
 }
 function modalSummary() {
   const files = chosenFiles(), days = chosenDays();
-  $("custom-summary").textContent = files.length ? `${files.length} arquivos · ${days.length} dia${days.length === 1 ? "" : "s"} · ${(files.reduce((sum, f) => sum + f.size, 0) / 1048576).toFixed(1)} MB\n${days.join(", ")}` : "Selecione arquivos ou dias na página para configurar a importação.";
+  $("custom-summary").textContent = files.length ? `${files.length} arquivos · ${days.length} dia${days.length === 1 ? "" : "s"} · ${formatSize(files.reduce((sum, f) => sum + f.size, 0))}\n${days.join(", ")}` : "Selecione arquivos ou dias na página para configurar a importação.";
   $("custom-summary").hidden = importMode === "default" && files.length > 0;
   $("custom-controls").disabled = !files.length;
   renderDescriptions();
@@ -301,7 +304,7 @@ action("plan", async () => {
 action("confirm", async () => {
   if (!planned) return;
   $("confirm").disabled = true;
-  try { await api("import", planned); selected.clear(); dialog.close(); report("Importação na fila. O andamento aparece nos arquivos.", false); await load(); }
+  try { await api("import", planned); pollProgress(); selected.clear(); dialog.close(); report("Importação na fila. O andamento aparece nos arquivos.", false); await load(); }
   finally { $("confirm").disabled = false; }
 });
 action("refresh", async () => {

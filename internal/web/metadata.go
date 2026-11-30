@@ -19,14 +19,15 @@ func (s *Service) publishWithDate(src, dst string, f *File) error {
 	}
 	temp := filepath.Join(filepath.Dir(dst), ".takesort-"+f.ID)
 	if f.OutputDigest == "" {
-		if err := copyExclusiveContext(s.moveContext(), src, temp, f, func() error { return s.own(f, temp) }); err != nil {
+		if err := copyExclusiveContext(s.contextFor(f), src, temp, f, func() error { return s.own(f, temp) }); err != nil {
 			return err
 		}
 		date := f.CaptureTime
 		if date.IsZero() {
 			date = capturedate.Manual(f.Date, date, f.Path)
 		}
-		if err := capturedate.Write(s.moveContext(), temp, date); err != nil {
+		phaseContext(s.contextFor(f), "metadata", 0)
+		if err := capturedate.Write(s.contextFor(f), temp, date); err != nil {
 			f.MetadataWarning = "Importado sem atualizar a data nos metadados: " + err.Error()
 			// Never publish a partially edited copy after a failed write.
 			if err = os.Remove(temp); err != nil {
@@ -39,7 +40,7 @@ func (s *Service) publishWithDate(src, dst string, f *File) error {
 			return s.publish(src, dst, f)
 		}
 		var err error
-		f.OutputDigest, err = digestContext(s.moveContext(), temp)
+		f.OutputDigest, err = digestContext(s.contextFor(f), temp)
 		if err != nil {
 			return err
 		}
@@ -57,7 +58,7 @@ func (s *Service) publishWithDate(src, dst string, f *File) error {
 		}
 		result := *f
 		result.Digest = f.OutputDigest
-		if err = copyExclusiveContext(s.moveContext(), temp, dst, &result, func() error { return s.own(f, dst) }); err != nil {
+		if err = copyExclusiveContext(s.contextFor(f), temp, dst, &result, func() error { return s.own(f, dst) }); err != nil {
 			return err
 		}
 	}

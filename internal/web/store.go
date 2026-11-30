@@ -68,6 +68,7 @@ type Notification struct {
 	Read    bool      `json:"read"`
 }
 type State struct {
+	ImportSession *ImportSession   `json:"importSession,omitempty"`
 	Notifications []Notification   `json:"notifications"`
 	Files         map[string]*File `json:"files"`
 	Options       Options          `json:"options"`
@@ -78,6 +79,8 @@ type observation struct {
 	Count    int
 }
 type Service struct {
+	progressMu         sync.Mutex
+	progressView       ImportProgress
 	ctx                context.Context
 	link               func(string, string) error
 	renameNoReplace    func(string, string) error
@@ -129,6 +132,22 @@ func Open(input, media, data string, interval time.Duration, checks int) (*Servi
 		}
 	} else if !os.IsNotExist(e) {
 		return nil, e
+	}
+	active := []string{}
+	for id, f := range s.state.Files {
+		if f.Status == "queued" || f.Status == "moving" {
+			active = append(active, id)
+		}
+	}
+	if s.state.ImportSession == nil {
+		s.enrollProgress(active)
+	}
+	s.refreshProgress()
+	for _, id := range active {
+		if s.state.Files[id].Status == "moving" {
+			s.progressView.Current = CurrentProgress{ID: id, Path: s.state.Files[id].Path, Stage: "recovering"}
+			break
+		}
 	}
 	if b != nil {
 		changed := 0
@@ -215,6 +234,7 @@ func (s *Service) save() error {
 	if e = d.Sync(); e != nil {
 		return e
 	}
+	s.refreshProgress()
 	s.lastState = b
 	return nil
 }

@@ -6,6 +6,7 @@
   <title>TakeSort • Importar</title>
   <link rel="stylesheet" href="/style.css">
   <script defer src="/app.js"></script>
+  <script defer src="/progress.js"></script>
 </head>
 <body>
   <nav class="navbar" aria-label="Navegação principal">
@@ -15,6 +16,13 @@
   <header id="page-header" hidden><div><h1>Suas memórias, organizadas.</h1><p>Selecione os arquivos ou dias que deseja importar.</p></div></header>
   <main>
     <p id="notice" role="status" hidden></p>
+    <section id="import-progress" hidden aria-labelledby="progress-title">
+      <div class="progress-heading"><h2 id="progress-title">Importação</h2><button id="dismiss-progress" hidden>Fechar</button></div>
+      <p id="progress-status" role="status"></p><p id="progress-connection" role="status" hidden>Andamento temporariamente indisponível.</p>
+      <progress id="progress-total" max="1" value="0" aria-label="Volume concluído"></progress>
+      <table><caption>Resumo da importação</caption><thead><tr><th scope="col">Status</th><th scope="col">Arquivos</th><th scope="col">Volume</th></tr></thead><tbody id="progress-rows"></tbody></table>
+      <p id="progress-discards" hidden></p><p id="progress-current"></p><progress id="progress-file" max="1" aria-label="Etapa do arquivo atual" hidden></progress>
+    </section>
     <p id="empty-state" role="status" hidden>Sem arquivos pendentes.</p>
     <div id="selection-bar" class="selection-bar" hidden><label><input id="select-all" type="checkbox">Selecionar todos</label><span id="selection-count" aria-live="polite">Nenhum arquivo selecionado</span><button id="edit-date" disabled>Editar data</button></div>
     <div id="files"></div>

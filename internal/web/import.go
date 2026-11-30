@@ -157,6 +157,11 @@ func digestContext(ctx context.Context, path string) (string, error) {
 		return "", e
 	}
 	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	ctx = phaseContext(ctx, "verifying", info.Size())
 	h := sha256.New()
 	if _, e = io.Copy(h, contextReader{ctx, f}); e != nil {
 		return "", e
@@ -175,6 +180,11 @@ func syncDir(path string) error {
 // execute persists intent before creating a destination. Recovery only removes a
 // source after both source and destination match the journaled content digest.
 func (s *Service) execute(f *File) (result error) {
+	stage := "preparing"
+	if f.Status == "moving" {
+		stage = "recovering"
+	}
+	phaseContext(s.contextFor(f), stage, 0)
 	defer func() {
 		if result != nil && f.Attempt != nil {
 			// Once the source is gone, a verified destination is the surviving
@@ -183,7 +193,7 @@ func (s *Service) execute(f *File) (result error) {
 			dst, dstErr := safePath(s.media, f.Destination)
 			if srcErr == nil && dstErr == nil {
 				if _, err := os.Stat(src); os.IsNotExist(err) {
-					if sum, err := digest(dst); err == nil && sum == f.resultDigest() {
+					if sum, err := digestContext(s.contextFor(f), dst); err == nil && sum == f.resultDigest() {
 						f.Status, f.Error, f.Attempt = "done", "", nil
 						result = s.persist(f)
 						return
@@ -210,7 +220,7 @@ func (s *Service) execute(f *File) (result error) {
 		if de != nil {
 			return de
 		}
-		d, de := digest(dst)
+		d, de := digestContext(s.contextFor(f), dst)
 		if de == nil && d == f.resultDigest() {
 			f.Status = "done"
 			f.Attempt = nil
@@ -230,6 +240,7 @@ func (s *Service) execute(f *File) (result error) {
 		if e = s.persist(f); e != nil {
 			return e
 		}
+		phaseContext(s.contextFor(f), "finalizing", 0)
 		if e = os.Remove(src); e != nil {
 			return e
 		}
@@ -245,13 +256,13 @@ func (s *Service) execute(f *File) (result error) {
 		// A transformed destination journaled before a crash can be finalized only
 		// when both its identity and result digest still match our publication.
 		st, statErr := os.Lstat(dst)
-		sum, sumErr := digest(dst)
+		sum, sumErr := digestContext(s.contextFor(f), dst)
 		rel, _ := filepath.Rel(s.media, dst)
 		if f.OutputDigest == "" || statErr != nil || sumErr != nil || sum != f.OutputDigest || f.Attempt.Files[rel] != fileIdentity(st) {
 			return errors.New("importação interrompida; tentativa cancelada")
 		}
 	}
-	if err := s.moveContext().Err(); err != nil {
+	if err := s.contextFor(f).Err(); err != nil {
 		return err
 	}
 	if f.Status != "moving" {
@@ -259,7 +270,7 @@ func (s *Service) execute(f *File) (result error) {
 			return errors.New("destino já existe")
 		}
 		f.OutputDigest = ""
-		f.Digest, e = digestContext(s.moveContext(), src)
+		f.Digest, e = digestContext(s.contextFor(f), src)
 		if e != nil {
 			return e
 		}
@@ -288,7 +299,7 @@ func (s *Service) execute(f *File) (result error) {
 		return e
 	}
 	if _, err := os.Stat(src); os.IsNotExist(err) {
-		sum, err := digest(dst)
+		sum, err := digestContext(s.contextFor(f), dst)
 		if err != nil || sum != f.resultDigest() {
 			return errors.New("movimentação requer revisão; destino preservado")
 		}
@@ -297,11 +308,11 @@ func (s *Service) execute(f *File) (result error) {
 		f.Attempt = nil
 		return s.persist(f)
 	}
-	a, e := digestContext(s.moveContext(), src)
+	a, e := digestContext(s.contextFor(f), src)
 	if e != nil {
 		return e
 	}
-	b, e := digestContext(s.moveContext(), dst)
+	b, e := digestContext(s.contextFor(f), dst)
 	if e != nil {
 		return e
 	}
@@ -309,14 +320,15 @@ func (s *Service) execute(f *File) (result error) {
 		return errors.New("conteúdo mudou; origem preservada")
 	}
 	temp := filepath.Join(filepath.Dir(dst), ".takesort-"+f.ID)
-	if sum, err := digest(temp); err == nil && sum == f.resultDigest() {
+	if sum, err := digestContext(s.contextFor(f), temp); err == nil && sum == f.resultDigest() {
 		if err = os.Remove(temp); err != nil {
 			return err
 		}
 	}
-	if e = s.moveContext().Err(); e != nil {
+	if e = s.contextFor(f).Err(); e != nil {
 		return e
 	}
+	phaseContext(s.contextFor(f), "finalizing", 0)
 	if e = os.Remove(src); e != nil {
 		return e
 	}
@@ -339,6 +351,9 @@ func (s *Service) persist(f *File) error {
 		}
 	}
 	s.state.Files[f.ID] = &copy
+	if f.Status == "done" {
+		s.finishProgress(f)
+	}
 	if f.MetadataWarning != "" {
 		found := false
 		for _, n := range s.state.Notifications {
@@ -371,6 +386,10 @@ func (s *Service) work() error {
 	if next != nil {
 		f := next
 		copy := *f
+		if s.state.ImportSession == nil {
+			s.enrollProgress([]string{f.ID})
+			s.refreshProgress()
+		}
 		s.mu.Unlock()
 		err := s.execute(&copy)
 		s.mu.Lock()
@@ -378,6 +397,7 @@ func (s *Service) work() error {
 			f = s.state.Files[copy.ID]
 			f.Status = "error"
 			f.Error = e.Error()
+			s.finishProgress(f)
 			if e = s.save(); e != nil {
 				return e
 			}
@@ -410,6 +430,13 @@ func (s *Service) work() error {
 		}
 		f.Status = "queued"
 	}
+	queued := []string{}
+	for _, p := range plan {
+		if s.state.Files[p.ID].Status == "queued" {
+			queued = append(queued, p.ID)
+		}
+	}
+	s.enrollProgress(queued)
 	return s.save()
 }
 func (s *Service) Run(ctx context.Context) {

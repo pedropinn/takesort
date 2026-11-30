@@ -205,3 +205,22 @@ com contador de não lidas e **Marcar todas como lidas**. O histórico persiste 
 /state e a leitura é compartilhada entre navegadores. O daemon separado registra
 os avisos no log. A API oferece GET /api/notifications e POST
 /api/notifications/read; GET /api/files também inclui o histórico.
+
+## Andamento da importação
+
+A interface mostra um painel com total, concluídos, restantes e falhas, em
+quantidade de arquivos e volume. Novas seleções confirmadas durante uma importação
+ativa são somadas ao mesmo resumo. Ao terminar, o resultado permanece até Fechar
+ou iniciar outra importação. O resumo sobrevive a recargas e reinícios.
+
+O arquivo atual mostra cópia, atualização de metadados, verificação ou finalização.
+Cópias e verificações têm contadores por etapa, atualizados a cada segundo,
+inclusive com modais abertos. O volume concluído só cresce após a verificação e
+finalização; leituras de hash e cópias intermediárias não duplicam o total.
+Descartes de THM/SRT aparecem separadamente, sem volume importado.
+
+Tamanhos abaixo de 1024 MB aparecem em MB; a partir desse limite, em GB, usando
+base 1024 e uma casa decimal. A API oferece GET /api/import-progress e POST
+/api/import-progress/dismiss. O progresso detalhado é transitório; totais e
+resultados são persistentes. Na recuperação de uma importação os contadores da
+etapa reiniciam. O daemon separado continua independente do painel web.

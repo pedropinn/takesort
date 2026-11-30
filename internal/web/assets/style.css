@@ -10,3 +10,5 @@
 .navbar{flex-wrap:wrap;gap:16px}.navbar-right{display:flex;align-items:center;gap:12px;margin-left:auto}@media(max-width:600px){.navbar{gap:12px}.navbar-right{gap:8px}}
 
 #notifications{display:inline-flex;align-items:center;gap:4px;min-height:40px}#notifications-list article{overflow-wrap:anywhere}.navbar-right{flex-wrap:wrap;justify-content:flex-end}#notifications-list small{letter-spacing:0}
+
+#import-progress{border:1px solid #c8d3cb;border-radius:12px;background:white;padding:20px;margin-bottom:24px}.progress-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.progress-heading h2{margin:0}#import-progress progress{width:100%;height:14px;accent-color:#235b43}#import-progress table{border-collapse:collapse;width:100%;margin:18px 0}#import-progress caption{text-align:left;font-weight:600;margin-bottom:8px}#import-progress th,#import-progress td{padding:8px 4px;border-bottom:1px solid #dce3dc;text-align:right}#import-progress th:first-child{text-align:left}#progress-current{overflow-wrap:anywhere}#progress-connection{color:#9c341a}

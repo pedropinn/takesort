@@ -43,6 +43,28 @@ func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
 	static, _ := fs.Sub(assets, "assets")
 	mux.Handle("/", http.FileServer(http.FS(static)))
+	mux.HandleFunc("GET /api/import-progress", func(w http.ResponseWriter, r *http.Request) {
+		s.progressMu.Lock()
+		view := s.progressView
+		s.progressMu.Unlock()
+		jsonReply(w, view)
+	})
+	mux.HandleFunc("POST /api/import-progress/dismiss", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if sessionActive(s.state.ImportSession) {
+			http.Error(w, "Importação em andamento", http.StatusConflict)
+			return
+		}
+		if s.state.ImportSession != nil {
+			s.state.ImportSession.Dismissed = true
+		}
+		if err := s.save(); err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		jsonReply(w, map[string]bool{"ok": true})
+	})
 	mux.HandleFunc("GET /api/files", func(w http.ResponseWriter, r *http.Request) { s.mu.Lock(); defer s.mu.Unlock(); jsonReply(w, s.state) })
 	mux.HandleFunc("GET /api/notifications", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
@@ -216,6 +238,11 @@ func (s *Service) planHandler(confirm bool) http.HandlerFunc {
 				f.Status = "queued"
 				f.Error = ""
 			}
+			ids := []string{}
+			for _, item := range p {
+				ids = append(ids, item.ID)
+			}
+			s.enrollProgress(ids)
 		}
 		s.state.Options = o
 		if e = s.save(); e != nil {
