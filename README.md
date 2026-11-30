@@ -85,7 +85,7 @@ a origem após publicar o destino sem sobrescrita. Entre volumes é necessário
 espaço para a cópia; a verificação faz leitura dos arquivos.
 
 Miniaturas são preparadas em segundo plano ao descobrir arquivos estáveis, mesmo
-com os dias recolhidos ou o navegador fechado. Uma única geração atende também
+com os dias recolhidos ou o navegador fechado. Até duas gerações simultâneas atendem também
 solicitações visíveis, que têm prioridade na fila. O preparo antecipado pausa
 durante importações e ao atingir o orçamento de cache, evitando regeneração contínua.
 As miniaturas são mantidas em cache persistente
@@ -144,7 +144,7 @@ da fila, num worker independente das miniaturas e da importação. A conferênci
 segue a data mais antiga primeiro e desempata pelo caminho. Cada cabeçalho de dia
 mostra **Conferindo metadados**, um círculo de progresso e o contador de concluídos
 sobre o total daquele dia, atualizados pelo SSE existente. Ao abrir a página,
-o navegador carrega também todas as miniaturas, com duas requisições simultâneas,
+o navegador carrega também todas as miniaturas, com seis requisições simultâneas,
 sem depender da expansão dos dias. Cada dia mantém contadores separados de
 **Metadados X/Total** e **Imagens X/Total**; cada contador desaparece assim que
 sua própria etapa termina, sem esperar a outra. Avisos de falhas permanecem visíveis. Datas corrigidas redistribuem os totais entre os dias.
@@ -285,3 +285,11 @@ confirmadas antes da revisão/importação, também fora do bloqueio. A importa�
 prazo aguarda essa leitura. Recarregar a página exibe Carregando arquivos até a
 primeira resposta; falhas temporárias de leitura são repetidas com intervalo
 progressivo de 3 a 30 segundos, sem reintroduzir polling contínuo da lista.
+
+Miniaturas de RAW/JPG com o mesmo nome-base na mesma pasta compartilham a fonte JPG,
+o cache e um único download no navegador, mantendo cartões e metadados individuais.
+Extensões são comparadas sem distinguir maiúsculas de minúsculas. Um JPG ausente,
+instável ou ilegível permite recorrer ao RAW. Todas as miniaturas cabem em 480×320,
+preservando proporção e orientação. Dias expandidos têm prioridade nos downloads;
+os dias recolhidos continuam carregando. Ao liberar espaço no cache, versões sem
+referência atual são removidas antes das miniaturas em uso.

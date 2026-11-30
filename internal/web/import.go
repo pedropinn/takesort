@@ -448,7 +448,8 @@ func (s *Service) work() error {
 func (s *Service) Run(ctx context.Context) {
 	s.ctx = ctx
 	var workers sync.WaitGroup
-	workers.Add(2)
+	workers.Add(3)
+	go func() { defer workers.Done(); s.previewWorker(ctx) }()
 	go func() { defer workers.Done(); s.previewWorker(ctx) }()
 	go func() { defer workers.Done(); s.metadataWorker(ctx) }()
 	defer workers.Wait()

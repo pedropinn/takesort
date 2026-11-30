@@ -21,6 +21,8 @@ import (
 )
 
 type File struct {
+	PreviewSourceID   string             `json:"previewSourceId,omitempty"`
+	PreviewSharedKey  string             `json:"previewSharedKey,omitempty"`
 	PreviewKey        string             `json:"previewKey"`
 	PreviewDependency string             `json:"previewDependency,omitempty"`
 	MetadataAttempts  int                `json:"metadataAttempts"`
@@ -95,6 +97,9 @@ type observation struct {
 	Count    int
 }
 type Service struct {
+	previewFlightMu    sync.Mutex
+	previewFlights     map[string]chan struct{}
+	previewTrimMu      sync.Mutex
 	previewOnce        sync.Once
 	previewSlot        chan struct{}
 	previewWaiters     atomic.Int64
@@ -245,6 +250,7 @@ func safePath(root, relative string) (string, error) {
 }
 func (s *Service) save() (result error) {
 	defer func() { result = importerr.Wrap(importerr.StatePersist, result) }()
+	s.sharePreviews()
 	for _, f := range s.state.Files {
 		f.PreviewKey = previewKey(f)
 	}

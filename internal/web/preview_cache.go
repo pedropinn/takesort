@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -15,7 +16,13 @@ import (
 )
 
 func previewKey(f *File) string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%d:%d:%d:%s", f.ID, f.Size, f.Modified.UnixNano(), f.PreviewGeneration, f.PreviewDependency))))
+	if f.PreviewSharedKey != "" {
+		return f.PreviewSharedKey
+	}
+	return ownPreviewKey(f)
+}
+func ownPreviewKey(f *File) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("v2:%s:%d:%d:%d:%s", f.ID, f.Size, f.Modified.UnixNano(), f.PreviewGeneration, f.PreviewDependency))))
 }
 func (s *Service) servePreview(w http.ResponseWriter, r *http.Request, path, key string) {
 	now := time.Now()
@@ -48,7 +55,25 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 // ensurePreview shares cache publication and a single generation slot between
 // HTTP and the anticipatory worker. Cache hits never wait for generation.
 func (s *Service) ensurePreview(ctx context.Context, file File, background bool) (string, bool, error) {
-	key := previewKey(&file)
+	if file.PreviewSourceID != "" {
+		s.mu.Lock()
+		source := s.state.Files[file.PreviewSourceID]
+		var jpg File
+		if source != nil {
+			jpg = *source
+		}
+		s.mu.Unlock()
+		if source != nil {
+			path, processed, err := s.ensureOwnPreview(ctx, jpg, background)
+			if err == nil || !processed || ctx.Err() != nil {
+				return path, processed, err
+			}
+		}
+	}
+	return s.ensureOwnPreview(ctx, file, background)
+}
+func (s *Service) ensureOwnPreview(ctx context.Context, file File, background bool) (string, bool, error) {
+	key := ownPreviewKey(&file)
 	cache := filepath.Join(s.data, "previews")
 	dest := filepath.Join(cache, key+".jpg")
 	negative := filepath.Join(cache, key+".missing")
@@ -69,7 +94,39 @@ func (s *Service) ensurePreview(ctx context.Context, file File, background bool)
 	if hit, err := cached(); hit {
 		return dest, true, err
 	}
-	s.previewOnce.Do(func() { s.previewSlot = make(chan struct{}, 1) })
+	// Deduplicate a version before consuming one of the two generation slots.
+	for {
+		s.previewFlightMu.Lock()
+		if s.previewFlights == nil {
+			s.previewFlights = map[string]chan struct{}{}
+		}
+		done := s.previewFlights[key]
+		if done == nil {
+			done = make(chan struct{})
+			s.previewFlights[key] = done
+			s.previewFlightMu.Unlock()
+			defer func() {
+				s.previewFlightMu.Lock()
+				delete(s.previewFlights, key)
+				close(done)
+				s.previewFlightMu.Unlock()
+			}()
+			break
+		}
+		s.previewFlightMu.Unlock()
+		if background {
+			return "", false, nil
+		}
+		select {
+		case <-ctx.Done():
+			return "", false, ctx.Err()
+		case <-done:
+		}
+		if hit, err := cached(); hit {
+			return dest, true, err
+		}
+	}
+	s.previewOnce.Do(func() { s.previewSlot = make(chan struct{}, 2) })
 	if background {
 		if s.previewWaiters.Load() > 0 {
 			return "", false, nil
@@ -102,7 +159,7 @@ func (s *Service) ensurePreview(ctx context.Context, file File, background bool)
 	}
 	s.mu.Lock()
 	current := s.state.Files[file.ID]
-	valid := current != nil && previewKey(current) == key
+	valid := current != nil && previewKey(current) == previewKey(&file)
 	s.mu.Unlock()
 	if !valid || (file.Status != "pending" && file.Status != "error" && file.Status != "queued") {
 		return "", true, errors.New("arquivo indisponível")
@@ -133,7 +190,7 @@ func (s *Service) ensurePreview(ctx context.Context, file File, background bool)
 	}
 	s.mu.Lock()
 	current = s.state.Files[file.ID]
-	valid = current != nil && previewKey(current) == key
+	valid = current != nil && previewKey(current) == previewKey(&file)
 	s.mu.Unlock()
 	if !valid {
 		return "", true, errors.New("arquivo atualizado")
@@ -141,6 +198,26 @@ func (s *Service) ensurePreview(ctx context.Context, file File, background bool)
 	st, err := os.Stat(source)
 	if err != nil || st.Size() != file.Size || !st.ModTime().Equal(file.Modified) || previewDependency(s.input, file.Path) != file.PreviewDependency {
 		return "", true, errors.New("arquivo alterado")
+	}
+	if background {
+		// Reserve against actual disk usage under the publication lock, including
+		// the other worker, without evicting current previews to prewarm new ones.
+		s.previewTrimMu.Lock()
+		st, statErr := os.Stat(name)
+		limit := s.previewLimit
+		if limit <= 0 {
+			limit = 512 << 20
+		}
+		if statErr != nil || previewBytes(cache)+st.Size() > limit {
+			s.previewTrimMu.Unlock()
+			return "", true, errors.New("orçamento de miniaturas atingido")
+		}
+		err = os.Rename(name, dest)
+		s.previewTrimMu.Unlock()
+		if err != nil {
+			return "", true, err
+		}
+		return dest, true, nil
 	}
 	if err = os.Rename(name, dest); err != nil {
 		return "", true, err
@@ -150,10 +227,20 @@ func (s *Service) ensurePreview(ctx context.Context, file File, background bool)
 }
 
 func (s *Service) trimPreviews(cache, keep string) {
+	s.previewTrimMu.Lock()
+	defer s.previewTrimMu.Unlock()
+	live := map[string]bool{}
+	s.mu.Lock()
+	for _, f := range s.state.Files {
+		live[previewKey(f)] = true
+		live[ownPreviewKey(f)] = true
+	}
+	s.mu.Unlock()
 	type entry struct {
 		path string
 		size int64
 		used time.Time
+		live bool
 	}
 	list := []entry{}
 	var total int64
@@ -171,10 +258,15 @@ func (s *Service) trimPreviews(cache, keep string) {
 			os.Remove(path)
 			continue
 		}
-		list = append(list, entry{path, st.Size(), st.ModTime()})
+		list = append(list, entry{path, st.Size(), st.ModTime(), live[strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))]})
 		total += st.Size()
 	}
-	sort.Slice(list, func(i, j int) bool { return list[i].used.Before(list[j].used) })
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].live != list[j].live {
+			return !list[i].live
+		}
+		return list[i].used.Before(list[j].used)
+	})
 	limit := s.previewLimit
 	if limit <= 0 {
 		limit = 512 << 20
@@ -183,7 +275,7 @@ func (s *Service) trimPreviews(cache, keep string) {
 		if total <= limit {
 			break
 		}
-		if e.path != keep {
+		if e.path != keep && (keep != "" || !e.live) {
 			if os.Remove(e.path) == nil {
 				total -= e.size
 			}
@@ -197,7 +289,12 @@ func (s *Service) generatePreview(ctx context.Context, file File, source, dest s
 	if ext == ".arw" || ext == ".dng" {
 		b, err := exec.CommandContext(ctx, "exiftool", "-b", "-PreviewImage", source).Output()
 		if err == nil && len(b) > 0 {
-			e = os.WriteFile(dest, b, 0640)
+			orientation, _ := exec.CommandContext(ctx, "exiftool", "-s3", "-Orientation#", source).Output()
+			transforms := map[string]string{"2": "hflip,", "3": "hflip,vflip,", "4": "vflip,", "5": "transpose=1,hflip,", "6": "transpose=1,", "7": "transpose=1,vflip,", "8": "transpose=2,"}
+			filter := transforms[strings.TrimSpace(string(orientation))] + "scale=480:320:force_original_aspect_ratio=decrease"
+			cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-threads", "1", "-noautorotate", "-i", "pipe:0", "-frames:v", "1", "-threads", "1", "-vf", filter, "-y", dest)
+			cmd.Stdin = bytes.NewReader(b)
+			e = cmd.Run()
 		} else {
 			e = errors.New("sem JPEG incorporado")
 		}

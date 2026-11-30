@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -63,7 +64,7 @@ func previewBytes(cache string) int64 {
 	entries, _ := os.ReadDir(cache)
 	var total int64
 	for _, e := range entries {
-		if filepath.Ext(e.Name()) != ".jpg" {
+		if strings.HasPrefix(e.Name(), ".") || filepath.Ext(e.Name()) != ".jpg" {
 			continue
 		}
 		if st, err := e.Info(); err == nil {
@@ -77,7 +78,7 @@ func (s *Service) previewWorker(ctx context.Context) {
 	// One entry per current file, rather than an unbounded queue of versions.
 	seen := map[string]string{}
 	cache := filepath.Join(s.data, "previews")
-	spent := previewBytes(cache)
+
 	limit := s.previewLimit
 	if limit <= 0 {
 		limit = 512 << 20
@@ -97,9 +98,8 @@ func (s *Service) previewWorker(ctx context.Context) {
 		}
 		s.mu.Unlock()
 		sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
-		if used := previewBytes(cache); used > spent {
-			spent = used
-		}
+		s.trimPreviews(cache, "")
+		spent := previewBytes(cache)
 		for _, f := range files {
 			if ctx.Err() != nil || s.importQueued() || spent >= limit {
 				break
@@ -108,13 +108,11 @@ func (s *Service) previewWorker(ctx context.Context) {
 			_, before := os.Stat(dest)
 			path, processed, _ := s.ensurePreview(ctx, f, true)
 			if !processed {
-				break
+				continue
 			}
 			seen[f.ID] = previewKey(&f)
 			if os.IsNotExist(before) && path != "" {
-				if st, err := os.Stat(path); err == nil {
-					spent += st.Size()
-				}
+				spent = previewBytes(cache)
 			}
 		}
 		// Signals coalesce; the timeout also retries a generation slot yielded to HTTP.

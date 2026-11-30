@@ -26,19 +26,27 @@ function previewKey(file) { return file.previewKey || `${file.id}:${file.modifie
 function cameraLabel(file) {return (!file.metadataRead || (!file.dateRead && ["photos","videos","proxy"].includes(file.kind))) ? (file.camera ? `${file.camera} · Verificando metadados…` : "Verificando metadados…") : file.camera || "Câmera não identificada";}
 function previewFor(file) {
   const key = previewKey(file);
-  if (previews.has(key)) return previews.get(key).node;
+  if (previews.has(key)) {
+    const entry = previews.get(key), node = el("div", undefined, "preview");
+    entry.nodes.add(node); entry.ids.add(file.id);
+    if (file.previewSourceId || !state.files[entry.id] || ["done", "missing"].includes(state.files[entry.id].status)) entry.id = file.id;
+    if (entry.settled) node.append(entry.failed ? el("small", "Miniatura indisponível") : entry.image.cloneNode(true));
+    else node.append(el("small", "Carregando miniatura…"));
+    return node;
+  }
   const node = el("div", undefined, "preview");
   if (!hasPreview(file) || !["pending", "error", "queued", "moving"].includes(file.status)) {
     node.append(el("small", "Miniatura indisponível"));
     return node;
   }
   node.append(el("small", "Carregando miniatura…"));
-  const entry = {key, id: file.id, node, settled: false, failed: false};
+  const entry = {key, id: file.id, nodes: new Set([node]), ids: new Set([file.id]), settled: false, failed: false};
   previews.set(key, entry); previewQueue.push(entry);
   return node;
 }
 function pumpPreviews() {
-  while (previewActive < 2 && previewQueue.length) {
+  previewQueue.sort((a,b) => Number([...b.ids].some(id => expandedDays.has(state.files[id]?.date))) - Number([...a.ids].some(id => expandedDays.has(state.files[id]?.date))));
+  while (previewActive < 6 && previewQueue.length) {
     const entry = previewQueue.shift();
     if (previews.get(entry.key) !== entry) continue;
     previewActive++;
@@ -47,16 +55,22 @@ function pumpPreviews() {
       image.onload = image.onerror = null;
       if (previews.get(entry.key) === entry) {
         entry.settled = true; entry.failed = !ok;
-        entry.node.replaceChildren(ok ? image : el("small", "Miniatura indisponível"));
+        entry.image = image;
+        for (const node of entry.nodes) node.replaceChildren(ok ? image.cloneNode(true) : el("small", "Miniatura indisponível"));
         scheduleDayProgress();
       }
       previewActive--; pumpPreviews();
     }
     image.onload = () => finish(true); image.onerror = () => finish(false);
-    image.src = `/api/preview/${entry.id}?v=${encodeURIComponent(entry.key)}`;
+    fetch(`/api/preview/${entry.id}?v=${encodeURIComponent(entry.key)}`)
+      .then(response => { if (!response.ok) throw Error("Miniatura indisponível"); return response.blob(); })
+      .then(blob => {
+        if (previews.get(entry.key) !== entry) { finish(false); return; }
+        entry.url = URL.createObjectURL(blob); image.src = entry.url;
+      }).catch(() => finish(false));
   }
 }
-function resetPreviews() { previews.clear(); previewQueue = []; }
+function resetPreviews() { for (const entry of previews.values()) if (entry.url) URL.revokeObjectURL(entry.url); previews.clear(); previewQueue = []; }
 async function api(path, body) {
   const response = await fetch(`/api/${path}`, body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : (path === "files" ? {signal: AbortSignal.timeout(15000)} : {}));
   if (!response.ok) throw Error(await response.text());
@@ -133,8 +147,9 @@ function render() {
   const focusedToggle = document.activeElement?.matches(".day-toggle") ? document.activeElement.id : null;
   const root = $("files"); root.replaceChildren(); selectionBoxes = [];
   const files = Object.values(state.files).filter(f => f.status !== "done").sort((a, b) => a.date.localeCompare(b.date) || a.path.localeCompare(b.path));
+  for (const entry of previews.values()) { entry.nodes.clear(); entry.ids.clear(); }
   const previewKeys = new Set(files.map(previewKey));
-  for (const [key,entry] of previews) if (!previewKeys.has(key)) {previews.delete(key);}
+  for (const [key,entry] of previews) if (!previewKeys.has(key)) {if(entry.url)URL.revokeObjectURL(entry.url);previews.delete(key);}
   selectionBox(files.filter(f => f.kind !== "unknown"), $("select-all"));
   const days = {};
   for (const file of files) (days[file.date] ??= []).push(file);
@@ -155,7 +170,7 @@ function render() {
     }
     toggle.onclick = () => {
       if (expandedDays.has(day)) expandedDays.delete(day); else expandedDays.add(day);
-      syncExpanded();
+      syncExpanded(); pumpPreviews();
     };
     syncExpanded();
     heading.append(dayLabel, toggle);
