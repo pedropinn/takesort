@@ -42,6 +42,10 @@ func (s *Service) plan(o Options) ([]PlanItem, error) {
 			return nil, e
 		}
 	}
+	firstDay, err := s.customFirstDay(o)
+	if err != nil {
+		return nil, err
+	}
 	result := []PlanItem{}
 	seen := map[string]bool{}
 	destinations := map[string]bool{}
@@ -77,7 +81,12 @@ func (s *Service) plan(o Options) ([]PlanItem, error) {
 			p.Action = "delete"
 		} else if f.Kind != "unknown" {
 			dir := ""
-			if o.Layout == "default" || o.Layout == "" {
+			if o.Custom != nil {
+				dir, e = customDest(o, f, t, firstDay)
+				if e != nil {
+					return nil, e
+				}
+			} else if o.Layout == "default" || o.Layout == "" {
 				dir = mover.BuildDestPath(s.media, t, classifier.Classify(f.Path))
 				r, _ := filepath.Rel(s.media, dir)
 				dir = filepath.Join(o.Subfolder, r)

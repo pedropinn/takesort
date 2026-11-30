@@ -37,7 +37,14 @@ type File struct {
 	Destination       string    `json:"destination"`
 	Digest            string    `json:"digest,omitempty"`
 }
+type CustomOptions struct {
+	MergeDays       bool   `json:"mergeDays"`
+	ExactDays       bool   `json:"exactDays"`
+	SeparateCameras bool   `json:"separateCameras"`
+	Description     string `json:"description"`
+}
 type Options struct {
+	Custom       *CustomOptions    `json:"custom,omitempty"`
 	Expected     map[string]string `json:"expected"`
 	IDs          []string          `json:"ids"`
 	Dates        map[string]string `json:"dates"`

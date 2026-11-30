@@ -120,3 +120,24 @@ cache de previews e permite revisar novamente falhas anteriores. Os metadados
 são relidos em segundo plano. Datas corrigidas, câmeras manuais, associações,
 nomes dos dias, prazo de 30 dias e registros de movimentação são preservados;
 importações em andamento e arquivos já concluídos não são reiniciados.
+
+## Importar custom
+
+Selecione os arquivos, grupos ou dias pelos checkboxes da página e abra
+**Importar custom**, no canto direito da navbar. O modal permite:
+
+- Juntar dias numa pasta com a menor data da seleção e uma descrição opcional.
+- Criar subpastas `MM-DD` quando os dias estiverem juntos.
+- Separar por câmera, antes das pastas de tipo.
+
+As três opções começam desmarcadas. A importação customizada sempre separa os
+formatos em `videos`, `photos`, `audio` e `proxy`; JPEG e RAW ficam em `photos`.
+Exemplo com todas as opções: `2026/2026-05-31 xpto/05-31/DJI 360/photos/`.
+Sem juntar dias, cada dia pode receber sua própria descrição. Datas de anos
+diferentes que produziriam a mesma subpasta MM-DD exigem importações separadas.
+
+Confira a árvore de destinos e confirme dentro do modal. Alterar uma opção
+exige revisar novamente. Fechar o modal ou pressionar Escape mantém a seleção.
+Câmera, data, associação e subpasta de destino ficam em **Ajustes dos arquivos
+selecionados**. O botão **Atualizar arquivos** fica no rodapé da página.
+O modo automático e o vencimento de 30 dias continuam usando as regras originais.

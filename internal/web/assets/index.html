@@ -1,1 +1,44 @@
-<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TakeSort • Importar</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script><body><header><div><small>TAKESORT</small><h1>Suas memórias, organizadas.</h1><p>Revise a entrada e escolha onde guardar cada arquivo.</p></div><button id="refresh">Atualizar</button></header><main><p id="notice" role="status"></p><section class="toolbar"><label>Subpasta de destino<input id="subfolder" placeholder="Opcional, dentro da raiz de mídia"></label><label>Organização abaixo do dia<select id="layout"><option value="none">Somente pasta do dia</option><option value="type/camera">Tipo / câmera</option><option value="camera/type">Câmera / tipo</option><option value="type">Tipo</option><option value="camera">Câmera</option></select></label></section><section class="toolbar"><button id="select">Selecionar pendentes</button><button id="camera">Definir câmera</button><button id="date">Corrigir data</button><button id="link">Associar</button><button id="unlink">Desassociar</button><button id="plan" class="primary">Revisar destinos</button></section><p class="hint">Após 30 dias na entrada, arquivos reconhecidos são importados com a estrutura padrão. Desconhecidos ficam para revisão.</p><div id="files"></div><section id="review" hidden><h2>Confira a importação</h2><p>Somente os arquivos selecionados serão processados. Exclusões aparecem abaixo.</p><pre id="destinations"></pre><button id="confirm" class="primary">Confirmar importação</button></section></main></body></html>
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>TakeSort • Importar</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <nav class="navbar" aria-label="Navegação principal">
+    <a class="brand" href="/">TAKESORT</a>
+    <button id="open-custom" class="primary">Importar custom</button>
+  </nav>
+  <header><div><h1>Suas memórias, organizadas.</h1><p>Selecione os arquivos ou dias que deseja importar.</p></div></header>
+  <main>
+    <p id="notice" role="status"></p>
+    <div class="selection-bar"><label><input id="select-all" type="checkbox">Selecionar todos</label><span id="selection-count" aria-live="polite">Nenhum arquivo selecionado</span></div>
+    <div id="files"></div>
+    <footer><p class="hint">Após 30 dias na entrada, arquivos reconhecidos são importados com a estrutura padrão. Desconhecidos ficam para revisão.</p><button id="refresh">Atualizar arquivos</button></footer>
+  </main>
+  <dialog id="custom-dialog" aria-labelledby="custom-title">
+    <div class="dialog-heading"><div><small>ORGANIZE A SELEÇÃO</small><h2 id="custom-title">Importar custom</h2></div><button id="close-custom" aria-label="Fechar importação customizada">Fechar</button></div>
+    <p id="custom-summary"></p>
+    <p id="custom-notice" role="status"></p>
+    <fieldset id="custom-controls">
+      <legend>Organização das pastas</legend>
+      <label class="check-option"><input type="checkbox" id="merge-days"><span>Juntar dias na mesma pasta<small>O primeiro dia em ordem cronológica dá nome à pasta principal.</small></span></label>
+      <label class="check-option nested"><input type="checkbox" id="exact-days" disabled><span>Subpastas com dias exatos<small>Cria uma pasta MM-DD para cada dia dentro da pasta principal.</small></span></label>
+      <label class="check-option"><input type="checkbox" id="separate-cameras"><span>Separar por câmera</span></label>
+      <p class="hint">Os tipos ficam em videos, photos, audio e proxy, dentro da câmera quando essa opção estiver marcada.</p>
+      <div id="day-descriptions"></div>
+      <details><summary>Ajustes dos arquivos selecionados</summary>
+        <div class="adjustment"><label>Câmera<input id="camera-input" placeholder="Vazio para identificar automaticamente"></label><button id="camera">Aplicar câmera</button></div>
+        <div class="adjustment"><label>Data<input type="date" id="date-input"></label><button id="date">Aplicar data</button></div>
+        <div class="adjustment"><button id="link">Associar arquivos</button><button id="unlink">Desassociar arquivos</button></div>
+        <label class="field">Subpasta de destino<input id="subfolder" placeholder="Opcional, dentro da raiz de mídia"></label>
+      </details>
+      <button id="plan" class="primary">Revisar destinos</button>
+    </fieldset>
+    <section id="review" hidden><h3>Confira a importação</h3><pre id="destinations"></pre><p id="plan-errors" class="error"></p><button id="confirm" class="primary">Confirmar importação</button></section>
+  </dialog>
+</body>
+</html>

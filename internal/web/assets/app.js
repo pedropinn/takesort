@@ -1,13 +1,195 @@
-const statuses={pending:"Aguardando revisão",unstable:"Aguardando cópia",queued:"Na fila",moving:"Importando",error:"Requer revisão",missing:"Origem ausente"};
-let state={files:{},options:{}}, selected=new Set(), descriptions={}, planned=null, loadVersion=0;
-const $=id=>document.getElementById(id);
-function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
-async function api(path,body){const r=await fetch(`/api/${path}`,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{});if(!r.ok)throw Error(await r.text());return r.json()}
-function report(e){$("notice").textContent=e.message||e}
-function invalidate(){planned=null;$("review").hidden=true}
-function options(){return {ids:[...selected],descriptions,layout:$("layout").value,subfolder:$("subfolder").value}}
-async function load(initial=false){const version=++loadVersion;const latest=await api("files");if(version!==loadVersion)return;state=latest;if(initial){descriptions=state.options.descriptions||{};$("subfolder").value=state.options.subfolder||"";$("layout").value=state.options.layout&&state.options.layout!=="default"?state.options.layout:"none"}render()}
-function render(){const root=$("files");root.replaceChildren();const files=Object.values(state.files).filter(f=>f.status!=="done").sort((a,b)=>a.date.localeCompare(b.date)||a.path.localeCompare(b.path));let days={};for(const f of files)(days[f.date]??=[]).push(f);if(!files.length)root.append(el("p","Nenhum arquivo pendente. Copie os arquivos para a pasta de entrada."));for(const [day,list]of Object.entries(days)){const article=el("article"),head=el("div",undefined,"day");head.append(el("h2",day));const label=el("label","Descrição do dia"),input=el("input");input.placeholder="Ex.: trilha guararema";input.value=descriptions[day]||"";input.oninput=()=>{descriptions[day]=input.value;invalidate()};label.append(input);head.append(label);article.append(head);let groups={};for(const f of list)(groups[`${f.camera||"Câmera não identificada"} · ${f.kind}`]??=[]).push(f);for(const [name,group]of Object.entries(groups)){const title=el("label",undefined,"group"),all=el("input");all.type="checkbox";all.checked=group.every(f=>selected.has(f.id));all.onchange=()=>{for(const f of group){if(["pending","error"].includes(f.status)){if(all.checked)selected.add(f.id);else selected.delete(f.id)}}invalidate();render()};title.append(all,el("strong",`${name} (${group.length})`));article.append(title);const grid=el("div",undefined,"grid");for(const f of group){const card=el("div",undefined,"file"),label=el("label"),check=el("input");check.type="checkbox";check.checked=selected.has(f.id);check.disabled=!["pending","error"].includes(f.status);check.onchange=()=>{if(check.checked)selected.add(f.id);else selected.delete(f.id);invalidate()};label.append(check,el("span",f.path));card.append(label);const img=el("img");img.loading="lazy";img.alt="Miniatura do arquivo";img.src=`/api/preview/${f.id}`;img.onerror=()=>{img.replaceWith(el("small","Preview indisponível para este formato"))};card.append(img,el("small",`${(f.size/1048576).toFixed(1)} MB · ${statuses[f.status]||f.status}`));const daysLeft=Math.max(0,Math.ceil((new Date(f.firstSeen).getTime()+30*86400000-Date.now())/86400000));card.append(el("small",`${daysLeft} dias até importação padrão · ${f.cameraSource||"sem identificação"}`));if(f.conflict)card.append(el("p","Câmeras divergentes na associação", "error"));if(f.error)card.append(el("p",f.error,"error"));grid.append(card)}article.append(grid)}root.append(article)}}
-async function update(body){if(!selected.size)throw Error("Selecione arquivos primeiro.");await api("update",{ids:[...selected],...body});invalidate();await load()}
-function action(id,fn){$(id).onclick=()=>Promise.resolve().then(fn).catch(report)}
-action("refresh",async()=>{const button=$("refresh");button.disabled=true;invalidate();++loadVersion;try{report("Reexaminando arquivos e identificação…");await api("refresh",{});await load();report("Lista atualizada. Os metadados serão relidos em segundo plano.")}finally{button.disabled=false}});action("select",()=>{selected=new Set(Object.values(state.files).filter(f=>["pending","error"].includes(f.status)&&f.kind!=="unknown").map(f=>f.id));invalidate();render()});action("camera",()=>{const camera=prompt("Câmera (vazio para usar identificação automática):");if(camera!==null)return update({camera})});action("date",()=>{const date=prompt("Data no formato YYYY-MM-DD:");if(date!==null)return update({date})});action("link",()=>update({association:"link"}));action("unlink",()=>update({association:"unlink"}));action("plan",async()=>{if(!selected.size)throw Error("Selecione arquivos primeiro.");const o=options(),items=await api("plan",o);$("destinations").textContent=items.map(p=>`${p.source}\n→ ${p.action==="delete"?"EXCLUIR":p.destination||"PRESERVAR"}${p.error?"\nATENÇÃO: "+p.error:""}`).join("\n\n");$("confirm").disabled=items.some(p=>p.error);planned={...o,expected:Object.fromEntries(items.map(p=>[p.id,p.action==="delete"?"DELETE":p.destination]))};$("review").hidden=false;$("review").scrollIntoView({behavior:"smooth"})});action("confirm",async()=>{if(!planned)return;await api("import",planned);selected.clear();invalidate();report("Importação na fila. O andamento aparece nos arquivos.");await load()});$("layout").onchange=invalidate;$("subfolder").oninput=invalidate;load(true).catch(report);setInterval(()=>{if(!document.querySelector("input:focus,select:focus")&&!planned)load().catch(report)},10000);
+const statuses = {pending: "Aguardando revisão", unstable: "Aguardando cópia", queued: "Na fila", moving: "Importando", error: "Requer revisão", missing: "Origem ausente"};
+const $ = id => document.getElementById(id);
+let state = {files: {}, options: {}}, selected = new Set(), descriptions = {}, mergedDescription = "", planned = null, loadVersion = 0, planVersion = 0;
+let selectionBoxes = [];
+const dialog = $("custom-dialog");
+function el(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+async function api(path, body) {
+  const response = await fetch(`/api/${path}`, body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {});
+  if (!response.ok) throw Error(await response.text());
+  return response.json();
+}
+function report(error) { (dialog.open ? $("custom-notice") : $("notice")).textContent = error.message || error; }
+function invalidate() { ++planVersion; planned = null; $("review").hidden = true; }
+function eligible(file) { return ["pending", "error"].includes(file.status); }
+function chosenFiles() { return Object.values(state.files).filter(f => selected.has(f.id) && eligible(f)); }
+function chosenDays() { return [...new Set(chosenFiles().map(f => f.date))].sort(); }
+function syncSelection() {
+  for (const {box, ids} of selectionBoxes) {
+    const count = ids.filter(id => selected.has(id)).length;
+    box.checked = ids.length > 0 && count === ids.length;
+    box.indeterminate = count > 0 && count < ids.length;
+    box.disabled = ids.length === 0;
+  }
+  const count = chosenFiles().length;
+  $("selection-count").textContent = count ? `${count} arquivo${count === 1 ? "" : "s"} selecionado${count === 1 ? "" : "s"}` : "Nenhum arquivo selecionado";
+}
+function selectionBox(files, existing) {
+  const box = existing || el("input"); box.type = "checkbox";
+  const ids = files.filter(eligible).map(f => f.id);
+  selectionBoxes.push({box, ids});
+  box.onchange = () => {
+    for (const id of ids) { if (box.checked) selected.add(id); else selected.delete(id); }
+    invalidate(); syncSelection();
+  };
+  return box;
+}
+function options() {
+  return {
+    ids: chosenFiles().map(f => f.id), descriptions, subfolder: $("subfolder").value,
+    custom: {mergeDays: $("merge-days").checked, exactDays: $("exact-days").checked, separateCameras: $("separate-cameras").checked, description: mergedDescription}
+  };
+}
+async function load(initial = false) {
+  const version = ++loadVersion, latest = await api("files");
+  if (version !== loadVersion) return;
+  state = latest;
+  selected = new Set([...selected].filter(id => state.files[id] && eligible(state.files[id])));
+  if (initial) {
+    descriptions = state.options.descriptions || {};
+    // New imports start with the three optional divisions unchecked.
+    $("subfolder").value = state.options.subfolder || "";
+  }
+  render();
+}
+function render() {
+  const root = $("files"); root.replaceChildren(); selectionBoxes = [];
+  const files = Object.values(state.files).filter(f => f.status !== "done").sort((a, b) => a.date.localeCompare(b.date) || a.path.localeCompare(b.path));
+  selectionBox(files.filter(f => f.kind !== "unknown"), $("select-all"));
+  const days = {};
+  for (const file of files) (days[file.date] ??= []).push(file);
+  if (!files.length) root.append(el("p", "Nenhum arquivo pendente. Copie os arquivos para a pasta de entrada."));
+  for (const [day, list] of Object.entries(days)) {
+    const article = el("article"), head = el("div", undefined, "day"), dayLabel = el("label");
+    dayLabel.append(selectionBox(list), el("span", day));
+    head.append(dayLabel, el("span", `${list.length} arquivos`, "hint")); article.append(head);
+    const groups = {};
+    for (const file of list) (groups[`${file.camera || "Câmera não identificada"} · ${file.kind}`] ??= []).push(file);
+    for (const [name, group] of Object.entries(groups)) {
+      const title = el("label", undefined, "group");
+      title.append(selectionBox(group), el("strong", `${name} (${group.length})`)); article.append(title);
+      const grid = el("div", undefined, "grid");
+      for (const file of group) {
+        const card = el("div", undefined, "file"), label = el("label");
+        label.append(selectionBox([file]), el("span", file.path)); card.append(label);
+        const image = el("img"); image.loading = "lazy"; image.alt = "Miniatura do arquivo"; image.src = `/api/preview/${file.id}`;
+        image.onerror = () => image.replaceWith(el("small", "Preview indisponível para este formato"));
+        card.append(image, el("small", `${(file.size / 1048576).toFixed(1)} MB · ${statuses[file.status] || file.status}`));
+        const remaining = Math.max(0, Math.ceil((new Date(file.firstSeen).getTime() + 30 * 86400000 - Date.now()) / 86400000));
+        card.append(el("small", `${remaining} dias até importação padrão · ${file.cameraSource || "sem identificação"}`));
+        if (file.conflict) card.append(el("p", "Câmeras divergentes na associação", "error"));
+        if (file.error) card.append(el("p", file.error, "error"));
+        grid.append(card);
+      }
+      article.append(grid);
+    }
+    root.append(article);
+  }
+  syncSelection();
+}
+function renderDescriptions() {
+  const root = $("day-descriptions"); root.replaceChildren();
+  const days = chosenDays(), merge = $("merge-days").checked;
+  for (const day of merge ? days.slice(0, 1) : days) {
+    const label = el("label", merge ? "Descrição da pasta principal (opcional)" : `Descrição de ${day} (opcional)`, "field");
+    const input = el("input"); input.placeholder = "Ex.: trilha guararema";
+    input.value = merge ? mergedDescription : descriptions[day] || "";
+    const example = el("small");
+    function preview() { example.textContent = `Pasta: ${day}${input.value.trim() ? " " + input.value.trim() : ""}`; }
+    input.oninput = () => { if (merge) mergedDescription = input.value; else descriptions[day] = input.value; preview(); invalidate(); };
+    preview(); label.append(input, example); root.append(label);
+  }
+}
+function modalSummary() {
+  const files = chosenFiles(), days = chosenDays();
+  $("custom-summary").textContent = files.length ? `${files.length} arquivos · ${days.length} dia${days.length === 1 ? "" : "s"} · ${(files.reduce((sum, f) => sum + f.size, 0) / 1048576).toFixed(1)} MB\n${days.join(", ")}` : "Selecione arquivos ou dias na página para configurar a importação.";
+  $("custom-controls").disabled = !files.length;
+  renderDescriptions();
+}
+function destinationTree(items) {
+  const root = new Map();
+  for (const item of items) {
+    if (item.action !== "move" || !item.destination) continue;
+    let node = root;
+    for (const part of item.destination.split("/")) { if (!node.has(part)) node.set(part, new Map()); node = node.get(part); }
+  }
+  const lines = [];
+  function walk(node, prefix) {
+    const entries = [...node.entries()].sort(([a], [b]) => a.localeCompare(b));
+    entries.forEach(([name, child], index) => {
+      const last = index === entries.length - 1;
+      lines.push(`${prefix}${last ? "└─ " : "├─ "}${name}${child.size ? "/" : ""}`);
+      walk(child, prefix + (last ? "   " : "│  "));
+    });
+  }
+  walk(root, "");
+  for (const item of items.filter(p => p.action !== "move")) lines.push(`${item.action === "delete" ? "EXCLUIR" : "PRESERVAR"}: ${item.source}`);
+  return lines.join("\n");
+}
+async function update(body) {
+  const ids = chosenFiles().map(f => f.id);
+  if (!ids.length) throw Error("Selecione arquivos primeiro.");
+  await api("update", {ids, ...body}); invalidate(); await load(); modalSummary(); report("Ajustes aplicados à seleção.");
+}
+function action(id, fn) { $(id).onclick = () => Promise.resolve().then(fn).catch(report); }
+action("open-custom", async () => { invalidate(); $("custom-notice").textContent = ""; modalSummary(); dialog.showModal(); });
+action("close-custom", () => dialog.close());
+dialog.addEventListener("keydown", event => {
+  if (event.key !== "Tab") return;
+  const controls = [...dialog.querySelectorAll('button,input,select,textarea,a[href],[tabindex]:not([tabindex="-1"])')]
+    .filter(node => !node.matches(":disabled") && node.getClientRects().length > 0);
+  const first = controls[0], last = controls.at(-1);
+  if (!first) { event.preventDefault(); return; }
+  if (event.shiftKey && (document.activeElement === first || !controls.includes(document.activeElement))) {
+    event.preventDefault(); last.focus();
+  } else if (!event.shiftKey && (document.activeElement === last || !controls.includes(document.activeElement))) {
+    event.preventDefault(); first.focus();
+  }
+});
+dialog.addEventListener("close", () => { invalidate(); $("open-custom").focus(); });
+$("merge-days").onchange = () => {
+  $("exact-days").disabled = !$("merge-days").checked;
+  if (!$("merge-days").checked) $("exact-days").checked = false;
+  invalidate(); renderDescriptions();
+};
+$("exact-days").onchange = invalidate;
+$("separate-cameras").onchange = invalidate;
+$("subfolder").oninput = invalidate;
+action("camera", () => update({camera: $("camera-input").value}));
+action("date", () => { if (!$("date-input").value) throw Error("Informe a data."); return update({date: $("date-input").value}); });
+action("link", () => update({association: "link"}));
+action("unlink", () => update({association: "unlink"}));
+action("plan", async () => {
+  invalidate(); const version = planVersion, selectedOptions = structuredClone(options());
+  if (!selectedOptions.ids.length) throw Error("Selecione arquivos primeiro.");
+  $("plan").disabled = true;
+  try {
+    const items = await api("plan", selectedOptions);
+    // Do not offer confirmation if the form changed during the request.
+    if (!dialog.open || version !== planVersion || JSON.stringify(options()) !== JSON.stringify(selectedOptions)) return;
+    $("destinations").textContent = destinationTree(items);
+    $("plan-errors").textContent = items.filter(p => p.error).map(p => `${p.source}: ${p.error}`).join("\n");
+    $("confirm").disabled = items.some(p => p.error);
+    planned = {...selectedOptions, expected: Object.fromEntries(items.map(p => [p.id, p.action === "delete" ? "DELETE" : p.destination]))};
+    $("review").hidden = false; $("custom-notice").textContent = "Confira a árvore de destinos antes de confirmar.";
+    $("review").scrollIntoView({behavior: "smooth", block: "nearest"});
+  } finally { $("plan").disabled = false; }
+});
+action("confirm", async () => {
+  if (!planned) return;
+  $("confirm").disabled = true;
+  try { await api("import", planned); selected.clear(); dialog.close(); $("notice").textContent = "Importação na fila. O andamento aparece nos arquivos."; await load(); }
+  finally { $("confirm").disabled = false; }
+});
+action("refresh", async () => {
+  $("refresh").disabled = true; invalidate(); ++loadVersion;
+  try { report("Reexaminando arquivos e identificação…"); await api("refresh", {}); await load(); report("Lista atualizada. Os metadados serão relidos em segundo plano."); }
+  finally { $("refresh").disabled = false; }
+});
+load(true).catch(report);
+setInterval(() => { if (!dialog.open && !document.querySelector("input:focus")) load().catch(report); }, 10000);
