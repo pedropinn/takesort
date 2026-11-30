@@ -16,3 +16,6 @@ agent-os/
 .codex/
 .aws/
 .env
+
+# Local camera fixtures and import state
+/teste/

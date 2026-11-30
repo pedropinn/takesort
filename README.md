@@ -78,7 +78,9 @@ de movimentações para recuperação após reinícios. O diretório precisa ser
 pelo UID/GID do container, assim como entrada e destino. Não execute duas instâncias
 sobre os mesmos diretórios nem a imagem automática sobre a entrada web.
 No mesmo volume, a publicação usa hard link sem copiar o conteúdo. Entre volumes,
-a execução copia para temporário. Em ambos os casos verifica SHA-256 e só remove
+a execução copia para temporário. Volumes sem suporte a hard links usam renomeação
+sem sobrescrita; se indisponível, criação exclusiva e cópia verificada do destino.
+Em ambos os casos verifica SHA-256 e só remove
 a origem após publicar o destino sem sobrescrita. Entre volumes é necessário
 espaço para a cópia; a verificação faz leitura dos arquivos.
 
@@ -101,3 +103,14 @@ As variáveis de debounce existentes também se aplicam à entrada web.
 As imagens web incluem ExifTool e FFmpeg; a automática continua mínima.
 Tags web: `web-latest`, `web-vX.Y.Z`, `web-vX.Y` na main;
 `web-dev-latest` e `web-dev-<sha>` na develop. Ambas suportam amd64/arm64.
+
+Os proxies `.LRF`/`.LRV` mantêm o nome-base e recebem a extensão `.mp4`.
+Arquivos `.OSV` e nomes `CAM_<14 dígitos>_<sequência>_D` com extensão JPG, LRF,
+WAV ou OSV identificam `DJI 360` quando não há metadados ou atribuição manual.
+Os arquivos associados também recebem essa identificação; LRF isolado de outra
+câmera não é considerado DJI 360 só pela extensão.
+
+Temporários `.takesort-<id>` representam cópias ainda não finalizadas. Uma nova
+tentativa no mesmo destino reaproveita o temporário somente após verificar seu
+SHA-256. Temporários divergentes e destinos incompletos são preservados para revisão;
+a origem nunca é excluída quando a verificação falha.

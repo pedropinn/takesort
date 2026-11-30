@@ -45,3 +45,6 @@ agent-os/
 /state/
 /data/
 /bin/
+
+# Local camera fixtures and import state
+/teste/

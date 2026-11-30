@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/pinn/takesort/internal/classifier"
@@ -214,52 +213,9 @@ func (s *Service) execute(f *File) error {
 		if _, e = safePath(s.media, f.Destination); e != nil {
 			return e
 		}
-		// Same-volume publication is a no-overwrite hard link: no media copy.
-		linkErr := os.Link(src, dst)
-		if linkErr != nil && !errors.Is(linkErr, syscall.EXDEV) {
-			return linkErr
-		}
-		if linkErr != nil {
-			temp := filepath.Join(filepath.Dir(dst), ".takesort-"+f.ID)
-			out, e := os.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0640)
-			if os.IsExist(e) {
-				if e = os.Remove(temp); e != nil {
-					return e
-				}
-				out, e = os.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0640)
-			}
-			if e != nil {
-				return e
-			}
-			in, e := os.Open(src)
-			if e != nil {
-				_ = out.Close()
-				return e
-			}
-			_, ce := io.Copy(out, in)
-			_ = in.Close()
-			if ce == nil {
-				ce = out.Sync()
-			}
-			closeErr := out.Close()
-			if ce != nil {
-				return ce
-			}
-			if closeErr != nil {
-				return closeErr
-			}
-			d, e := digest(temp)
-			if e != nil || d != f.Digest {
-				return errors.New("verificação da cópia falhou")
-			}
-			_ = os.Chtimes(temp, f.Modified, f.Modified)
-			if e = os.Link(temp, dst); e != nil {
-				return e
-			}
-			if e = syncDir(filepath.Dir(dst)); e != nil {
-				return e
-			}
-			_ = os.Remove(temp)
+		// Hard links remain the fast path on compatible filesystems.
+		if e = s.publish(src, dst, f); e != nil {
+			return e
 		}
 		if e = syncDir(filepath.Dir(dst)); e != nil {
 			return e
@@ -278,6 +234,12 @@ func (s *Service) execute(f *File) error {
 	}
 	if a != f.Digest || b != f.Digest {
 		return errors.New("conteúdo mudou; origem preservada")
+	}
+	temp := filepath.Join(filepath.Dir(dst), ".takesort-"+f.ID)
+	if sum, err := digest(temp); err == nil && sum == f.Digest {
+		if err = os.Remove(temp); err != nil {
+			return err
+		}
 	}
 	if e = os.Remove(src); e != nil {
 		return e

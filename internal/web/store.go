@@ -55,6 +55,8 @@ type observation struct {
 	Count    int
 }
 type Service struct {
+	link               func(string, string) error
+	renameNoReplace    func(string, string) error
 	lastState          []byte
 	mu                 sync.Mutex
 	state              State

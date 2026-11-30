@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -274,5 +275,143 @@ func TestConfirmAndExecuteHTTP(t *testing.T) {
 	}
 	if _, e := os.Stat(filepath.Join(s.media, f.Destination)); e != nil {
 		t.Fatal(e)
+	}
+}
+
+func TestDJI360Identification(t *testing.T) {
+	s := service(t)
+	names := []string{"CAM_20261117030821_0061_D.JPG", "CAM_20261117030821_0061_D.LRF", "CAM_20261117030821_0061_D.WAV", "other.OSV"}
+	for _, name := range names {
+		f := add(t, s, name)
+		if f.Camera != "DJI 360" {
+			t.Fatal(name, f.Camera)
+		}
+	}
+	unrelated := add(t, s, "DJI_20261117030821_0061_D.LRF")
+	if unrelated.Camera != "" {
+		t.Fatal("generic DJI proxy mislabeled")
+	}
+	original := add(t, s, "pair.OSV")
+	proxy := add(t, s, "pair.LRF")
+	if original.Camera != "DJI 360" || proxy.Camera != "DJI 360" || proxy.CameraSource != "associação" {
+		t.Fatal(original, proxy)
+	}
+	original.Model = "Other model"
+	s.identify()
+	if proxy.Camera != "Other model" {
+		t.Fatal("metadata priority lost")
+	}
+	original.Manual = "Custom"
+	s.identify()
+	if proxy.Camera != "Custom" {
+		t.Fatal("manual priority lost")
+	}
+}
+func TestPublishFallbacks(t *testing.T) {
+	for _, mode := range []string{"hardlink", "cross-device", "unsupported-link", "exclusive-copy"} {
+		t.Run(mode, func(t *testing.T) {
+			s := service(t)
+			f := add(t, s, "CAM_20261117030821_0061_D.LRF")
+			f.Date = "2026-11-17"
+			switch mode {
+			case "cross-device":
+				s.link = func(a, b string) error {
+					if strings.HasPrefix(a, s.input) {
+						return syscall.EXDEV
+					}
+					return os.Link(a, b)
+				}
+			case "unsupported-link", "exclusive-copy":
+				s.link = func(_, _ string) error { return syscall.EPERM }
+			}
+			if mode == "exclusive-copy" {
+				s.renameNoReplace = func(_, _ string) error { return syscall.ENOSYS }
+			}
+			p, e := s.plan(Options{IDs: []string{f.ID}, Layout: "type/camera"})
+			if e != nil {
+				t.Fatal(e)
+			}
+			f.Destination = p[0].Destination
+			f.Status = "queued"
+			src := filepath.Join(s.input, f.Path)
+			before, e := os.Stat(src)
+			if e != nil {
+				t.Fatal(e)
+			}
+			runWork(t, s)
+			got := s.state.Files[f.ID]
+			if got.Status != "done" {
+				t.Fatal(got.Error)
+			}
+			dst := filepath.Join(s.media, f.Destination)
+			after, e := os.Stat(dst)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if !strings.HasSuffix(dst, "CAM_20261117030821_0061_D.mp4") {
+				t.Fatal(dst)
+			}
+			if mode == "hardlink" && !os.SameFile(before, after) {
+				t.Fatal("hardlink optimization lost")
+			}
+			entries, e := os.ReadDir(filepath.Dir(dst))
+			if e != nil || len(entries) != 1 {
+				t.Fatal("temporary left behind", entries, e)
+			}
+			if _, e = os.Stat(src); !os.IsNotExist(e) {
+				t.Fatal("source remains")
+			}
+		})
+	}
+}
+func TestPublishRejectsPermissionAndConflicts(t *testing.T) {
+	for _, code := range []error{syscall.EACCES, syscall.ENOSPC, syscall.EEXIST} {
+		s := service(t)
+		f := add(t, s, "A.WAV")
+		s.link = func(_, _ string) error { return code }
+		f.Destination = "A.WAV"
+		f.Status = "queued"
+		runWork(t, s)
+		if s.state.Files[f.ID].Status != "error" {
+			t.Fatal(code)
+		}
+		if _, e := os.Stat(filepath.Join(s.input, f.Path)); e != nil {
+			t.Fatal(e)
+		}
+	}
+	s := service(t)
+	f := add(t, s, "A.WAV")
+	f.Digest, _ = digest(filepath.Join(s.input, f.Path))
+	dst := filepath.Join(s.media, "A.WAV")
+	if e := os.WriteFile(dst, []byte("existing"), 0640); e != nil {
+		t.Fatal(e)
+	}
+	if e := copyExclusive(filepath.Join(s.input, f.Path), dst, f); !os.IsExist(e) {
+		t.Fatal("overwrote existing destination", e)
+	}
+	b, _ := os.ReadFile(dst)
+	if string(b) != "existing" {
+		t.Fatal(string(b))
+	}
+}
+func TestRecoverVerifiedTemporary(t *testing.T) {
+	s := service(t)
+	f := add(t, s, "A.LRF")
+	src := filepath.Join(s.input, f.Path)
+	f.Digest, _ = digest(src)
+	f.Status = "moving"
+	f.Destination = "A.mp4"
+	temp := filepath.Join(s.media, ".takesort-"+f.ID)
+	if e := copyExclusive(src, temp, f); e != nil {
+		t.Fatal(e)
+	}
+	s.link = func(_, _ string) error { return syscall.EPERM }
+	s.renameNoReplace = func(_, _ string) error { return syscall.ENOSYS }
+	runWork(t, s)
+	if s.state.Files[f.ID].Status != "done" {
+		t.Fatal(s.state.Files[f.ID])
+	}
+	if _, e := os.Stat(temp); !os.IsNotExist(e) {
+		t.Fatal("temporary not removed")
 	}
 }

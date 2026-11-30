@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -132,6 +133,21 @@ func metadata(ctx context.Context, path string) string {
 	}
 	return ""
 }
+
+var dji360Name = regexp.MustCompile(`(?i)^CAM_[0-9]{14}_[0-9]+_D\.(JPG|LRF|WAV|OSV)$`)
+
+func cameraFallback(path string) (string, string) {
+	if strings.EqualFold(filepath.Ext(path), ".osv") {
+		return "DJI 360", "extensão"
+	}
+	if dji360Name.MatchString(filepath.Base(path)) {
+		return "DJI 360", "nome do arquivo"
+	}
+	if strings.EqualFold(filepath.Ext(path), ".arw") {
+		return "Sony", "extensão"
+	}
+	return "", ""
+}
 func (s *Service) identify() {
 	groups := map[string][]*File{}
 	for _, f := range s.state.Files {
@@ -179,10 +195,15 @@ func (s *Service) identify() {
 				}
 			}
 		}
-		fallback := ""
+		fallback, fallbackSource := "", ""
+		conflict := false
 		for _, f := range g {
-			if strings.EqualFold(filepath.Ext(f.Path), ".arw") {
-				fallback = "Sony"
+			camera, source := cameraFallback(f.Path)
+			if camera != "" {
+				if fallback != "" && fallback != camera {
+					conflict = true
+				}
+				fallback, fallbackSource = camera, source
 			}
 		}
 		for _, f := range g {
@@ -190,9 +211,14 @@ func (s *Service) identify() {
 				f.Camera = f.AssociationCamera
 				f.CameraSource = "associação"
 			}
-			if f.Camera == "" && fallback != "" {
+			if f.Camera == "" && fallback != "" && !conflict {
 				f.Camera = fallback
-				f.CameraSource = "extensão"
+				own, _ := cameraFallback(f.Path)
+				if own == fallback {
+					f.CameraSource = fallbackSource
+				} else {
+					f.CameraSource = "associação"
+				}
 			}
 		}
 	}
