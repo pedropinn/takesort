@@ -3,6 +3,8 @@ const $ = id => document.getElementById(id);
 let state = {files: {}, options: {}}, selected = new Set(), descriptions = {}, mergedDescription = "", planned = null, loadVersion = 0, planVersion = 0;
 let selectionBoxes = [], importMode = "custom", defaultDescriptions = {};
 const expandedDays = new Set();
+const previews = new Map();
+let previewQueue = [], previewActive = 0, previewGeneration = 0;
 const dialog = $("custom-dialog");
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -10,6 +12,36 @@ function el(tag, text, cls) {
   if (cls) node.className = cls;
   return node;
 }
+function previewKey(file) { return `${file.id}:${file.modified}`; }
+function previewFor(file) {
+  const key = previewKey(file);
+  if (previews.has(key)) return previews.get(key).node;
+  const node = el("div", undefined, "preview");
+  if (!["pending", "error", "queued", "moving"].includes(file.status)) {
+    node.append(el("small", "Miniatura indisponível"));
+    return node;
+  }
+  node.append(el("small", "Carregando miniatura…"));
+  const entry = {key, id: file.id, node};
+  previews.set(key, entry); previewQueue.push(entry); pumpPreviews();
+  return node;
+}
+function pumpPreviews() {
+  while (previewActive < 2 && previewQueue.length) {
+    const entry = previewQueue.shift();
+    if (previews.get(entry.key) !== entry) continue;
+    previewActive++;
+    const image = new Image(); image.alt = "Miniatura do arquivo";
+    function finish(ok) {
+      image.onload = image.onerror = null;
+      if (previews.get(entry.key) === entry) entry.node.replaceChildren(ok ? image : el("small", "Miniatura indisponível"));
+      previewActive--; pumpPreviews();
+    }
+    image.onload = () => finish(true); image.onerror = () => finish(false);
+    image.src = `/api/preview/${entry.id}?v=${encodeURIComponent(entry.key)}&refresh=${previewGeneration}`;
+  }
+}
+function resetPreviews() { previewGeneration++; previews.clear(); previewQueue = []; }
 async function api(path, body) {
   const response = await fetch(`/api/${path}`, body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {});
   if (!response.ok) throw Error(await response.text());
@@ -64,6 +96,8 @@ function render() {
   const focusedToggle = document.activeElement?.matches(".day-toggle") ? document.activeElement.id : null;
   const root = $("files"); root.replaceChildren(); selectionBoxes = [];
   const files = Object.values(state.files).filter(f => f.status !== "done").sort((a, b) => a.date.localeCompare(b.date) || a.path.localeCompare(b.path));
+  const previewKeys = new Set(files.map(previewKey));
+  for (const key of previews.keys()) if (!previewKeys.has(key)) previews.delete(key);
   selectionBox(files.filter(f => f.kind !== "unknown"), $("select-all"));
   const days = {};
   for (const file of files) (days[file.date] ??= []).push(file);
@@ -72,7 +106,7 @@ function render() {
     const article = el("article"), head = el("div", undefined, "day"), dayLabel = el("label");
     dayLabel.append(selectionBox(list), el("span", day));
     const heading = el("div", undefined, "day-heading"), toggle = el("button", undefined, "day-toggle");
-    const content = el("div", undefined, "day-content"), icon = el("span");
+    const content = el("div", undefined, "day-content"), icon = el("span", undefined, "chevron");
     toggle.type = "button"; toggle.id = `day-toggle-${day}`;
     content.id = `day-content-${day}`;
     icon.setAttribute("aria-hidden", "true"); toggle.append(icon);
@@ -80,7 +114,6 @@ function render() {
     function syncExpanded() {
       const expanded = expandedDays.has(day);
       content.hidden = !expanded;
-      icon.textContent = expanded ? "˅" : "›";
       toggle.setAttribute("aria-expanded", String(expanded));
       toggle.setAttribute("aria-label", `${expanded ? "Recolher" : "Expandir"} dia ${day}`);
     }
@@ -100,9 +133,7 @@ function render() {
       for (const file of group) {
         const card = el("div", undefined, "file"), label = el("label");
         label.append(selectionBox([file]), el("span", file.path)); card.append(label);
-        const image = el("img"); image.loading = "lazy"; image.alt = "Miniatura do arquivo"; image.src = `/api/preview/${file.id}`;
-        image.onerror = () => image.replaceWith(el("small", "Preview indisponível para este formato"));
-        card.append(image, el("small", `${(file.size / 1048576).toFixed(1)} MB · ${statuses[file.status] || file.status}`));
+        card.append(previewFor(file), el("small", `${(file.size / 1048576).toFixed(1)} MB · ${statuses[file.status] || file.status}`));
         const remaining = Math.max(0, Math.ceil((new Date(file.firstSeen).getTime() + 30 * 86400000 - Date.now()) / 86400000));
         card.append(el("small", `${remaining} dias até importação padrão · ${file.cameraSource || "sem identificação"}`));
         if (file.conflict) card.append(el("p", "Câmeras divergentes na associação", "error"));
@@ -230,7 +261,7 @@ action("confirm", async () => {
 });
 action("refresh", async () => {
   $("refresh").disabled = true; invalidate(); ++loadVersion;
-  try { report("Reexaminando arquivos e identificação…"); await api("refresh", {}); await load(); report("Lista atualizada. Os metadados serão relidos em segundo plano."); }
+  try { report("Reexaminando arquivos e identificação…"); await api("refresh", {}); resetPreviews(); await load(); report("Lista atualizada. Os metadados serão relidos em segundo plano."); }
   finally { $("refresh").disabled = false; }
 });
 load(true).catch(report);

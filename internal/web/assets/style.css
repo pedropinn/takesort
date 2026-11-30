@@ -5,3 +5,4 @@
 .navbar-left{display:flex;align-items:center;gap:20px}#back-default{margin-right:10px}@media(max-width:600px){.navbar-left{gap:10px}.brand{font-size:12px;letter-spacing:1px}.navbar button{padding:9px;font-size:13px}.navbar{gap:10px}}
 
 .day-heading{display:flex;align-items:center;gap:8px}.day-toggle{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;padding:0;border:0;background:transparent;font-size:26px;line-height:1;flex-shrink:0}
+.chevron{display:block;width:10px;height:10px;border-top:2px solid currentColor;border-right:2px solid currentColor;transform:rotate(45deg)}.day-toggle[aria-expanded=true] .chevron{transform:rotate(135deg)}

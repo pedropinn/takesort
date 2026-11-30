@@ -201,7 +201,7 @@ func (s *Service) planHandler(confirm bool) http.HandlerFunc {
 func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	f := s.state.Files[r.PathValue("id")]
-	if f == nil || f.Status != "pending" {
+	if f == nil {
 		s.mu.Unlock()
 		http.NotFound(w, r)
 		return
@@ -224,7 +224,20 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dest := filepath.Join(cache, fmt.Sprintf("%s-%d.jpg", file.ID, file.Modified.UnixNano()))
+	if _, err := safePath(s.data, filepath.Join("previews", filepath.Base(dest))); err != nil {
+		http.Error(w, "miniatura indisponível", http.StatusNotFound)
+		return
+	}
 	if _, e = os.Stat(dest); os.IsNotExist(e) {
+		// A file may have entered the move queue while this request waited.
+		s.mu.Lock()
+		current := s.state.Files[file.ID]
+		canGenerate := current != nil && current.Modified.Equal(file.Modified) && (current.Status == "pending" || current.Status == "error" || current.Status == "queued")
+		s.mu.Unlock()
+		if !canGenerate {
+			http.Error(w, "miniatura indisponível", http.StatusNotFound)
+			return
+		}
 		entries, _ := os.ReadDir(cache)
 		if len(entries) >= 256 {
 			for _, entry := range entries {
@@ -256,7 +269,7 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request) {
 		}
 		if e != nil {
 			_ = os.Remove(dest)
-			http.Error(w, "preview indisponível para este formato", http.StatusNotFound)
+			http.Error(w, "miniatura indisponível", http.StatusNotFound)
 			return
 		}
 	}
