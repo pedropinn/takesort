@@ -149,7 +149,9 @@ diferentes que produziriam a mesma subpasta MM-DD exigem importações separadas
 Confira a árvore de destinos e confirme dentro do modal. Alterar uma opção
 exige revisar novamente. Fechar o modal ou pressionar Escape mantém a seleção.
 Câmera, data, associação e subpasta de destino ficam em **Ajustes dos arquivos
-selecionados**. O botão **Atualizar arquivos** fica no rodapé da página.
+selecionados**. O botão **Atualizar arquivos** fica à direita da navbar, ao lado
+de **Importar custom**. Quando a fila está vazia, a área principal mostra apenas
+**Sem arquivos pendentes.**; falhas de carregamento ou atualização continuam visíveis.
 O modo automático e o vencimento de 30 dias continuam usando as regras originais.
 
 ## Importar default

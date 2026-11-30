@@ -6,3 +6,5 @@
 
 .day-heading{display:flex;align-items:center;gap:8px}.day-toggle{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;padding:0;border:0;background:transparent;font-size:26px;line-height:1;flex-shrink:0}
 .chevron{display:block;width:10px;height:10px;border-top:2px solid currentColor;border-right:2px solid currentColor;transform:rotate(45deg)}.day-toggle[aria-expanded=true] .chevron{transform:rotate(135deg)}
+
+.navbar{flex-wrap:wrap;gap:16px}.navbar-right{display:flex;align-items:center;gap:12px;margin-left:auto}@media(max-width:600px){.navbar{gap:12px}.navbar-right{gap:8px}}

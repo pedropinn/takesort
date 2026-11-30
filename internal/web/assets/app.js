@@ -2,6 +2,7 @@ const statuses = {pending: "Aguardando revisão", unstable: "Aguardando cópia",
 const $ = id => document.getElementById(id);
 let state = {files: {}, options: {}}, selected = new Set(), descriptions = {}, mergedDescription = "", planned = null, loadVersion = 0, planVersion = 0;
 let selectionBoxes = [], importMode = "custom", defaultDescriptions = {};
+let filesLoaded = false, loadError = null;
 const expandedDays = new Set();
 const previews = new Map();
 let previewQueue = [], previewActive = 0, previewGeneration = 0;
@@ -47,7 +48,19 @@ async function api(path, body) {
   if (!response.ok) throw Error(await response.text());
   return response.json();
 }
-function report(error) { (dialog.open ? $("custom-notice") : $("notice")).textContent = error.message || error; }
+function syncPage() {
+  const hasFiles = filesLoaded && Object.values(state.files).some(f => f.status !== "done");
+  for (const id of ["page-header", "selection-bar", "page-footer"]) $(id).hidden = !hasFiles;
+  const notice = $("notice"), hasError = notice.classList.contains("error") && !!notice.textContent;
+  notice.hidden = !notice.textContent || (!hasFiles && !hasError);
+  $("empty-state").hidden = !filesLoaded || hasFiles || hasError;
+}
+function report(message, isError = true) {
+  const notice = dialog.open ? $("custom-notice") : $("notice");
+  notice.textContent = message.message || message;
+  notice.classList.toggle("error", isError);
+  syncPage();
+}
 function invalidate() { ++planVersion; planned = null; $("review").hidden = true; $("custom-controls").hidden = false; }
 function eligible(file) { return ["pending", "error"].includes(file.status); }
 function chosenFiles() { return Object.values(state.files).filter(f => selected.has(f.id) && eligible(f)); }
@@ -80,8 +93,16 @@ function options() {
   };
 }
 async function load(initial = false) {
-  const version = ++loadVersion, latest = await api("files");
+  const version = ++loadVersion;
+  let latest;
+  try { latest = await api("files"); }
+  catch (error) { if (version === loadVersion) { loadError = error; report(error); } return; }
   if (version !== loadVersion) return;
+  if (loadError && $("notice").textContent === loadError.message) {
+    $("notice").textContent = "";
+    $("notice").classList.remove("error");
+  }
+  loadError = null; filesLoaded = true;
   state = latest;
   selected = new Set([...selected].filter(id => state.files[id] && eligible(state.files[id])));
   if (initial) {
@@ -101,7 +122,6 @@ function render() {
   selectionBox(files.filter(f => f.kind !== "unknown"), $("select-all"));
   const days = {};
   for (const file of files) (days[file.date] ??= []).push(file);
-  if (!files.length) root.append(el("p", "Nenhum arquivo pendente. Copie os arquivos para a pasta de entrada."));
   for (const [day, list] of Object.entries(days)) {
     const article = el("article"), head = el("div", undefined, "day"), dayLabel = el("label");
     dayLabel.append(selectionBox(list), el("span", day));
@@ -144,7 +164,7 @@ function render() {
     }
     root.append(article);
   }
-  syncSelection();
+  syncSelection(); syncPage();
   if (focusedToggle) $(focusedToggle)?.focus({preventScroll: true});
 }
 function renderDescriptions() {
@@ -191,7 +211,7 @@ function destinationTree(items) {
 async function update(body) {
   const ids = chosenFiles().map(f => f.id);
   if (!ids.length) throw Error("Selecione arquivos primeiro.");
-  await api("update", {ids, ...body}); invalidate(); await load(); modalSummary(); report("Ajustes aplicados à seleção.");
+  await api("update", {ids, ...body}); invalidate(); await load(); modalSummary(); report("Ajustes aplicados à seleção.", false);
 }
 function action(id, fn) { $(id).onclick = () => Promise.resolve().then(fn).catch(report); }
 function openImport(mode) {
@@ -256,12 +276,12 @@ action("plan", async () => {
 action("confirm", async () => {
   if (!planned) return;
   $("confirm").disabled = true;
-  try { await api("import", planned); selected.clear(); dialog.close(); $("notice").textContent = "Importação na fila. O andamento aparece nos arquivos."; await load(); }
+  try { await api("import", planned); selected.clear(); dialog.close(); report("Importação na fila. O andamento aparece nos arquivos.", false); await load(); }
   finally { $("confirm").disabled = false; }
 });
 action("refresh", async () => {
   $("refresh").disabled = true; invalidate(); ++loadVersion;
-  try { report("Reexaminando arquivos e identificação…"); await api("refresh", {}); resetPreviews(); await load(); report("Lista atualizada. Os metadados serão relidos em segundo plano."); }
+  try { report("Reexaminando arquivos e identificação…", false); await api("refresh", {}); resetPreviews(); await load(); if (!loadError) report("Lista atualizada. Os metadados serão relidos em segundo plano.", false); }
   finally { $("refresh").disabled = false; }
 });
 load(true).catch(report);

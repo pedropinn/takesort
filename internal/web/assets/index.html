@@ -10,14 +10,15 @@
 <body>
   <nav class="navbar" aria-label="Navegação principal">
     <div class="navbar-left"><a class="brand" href="/">TAKESORT</a><button id="open-default">Importar default</button></div>
-    <button id="open-custom" class="primary">Importar custom</button>
+    <div class="navbar-right"><button id="refresh">Atualizar arquivos</button><button id="open-custom" class="primary">Importar custom</button></div>
   </nav>
-  <header><div><h1>Suas memórias, organizadas.</h1><p>Selecione os arquivos ou dias que deseja importar.</p></div></header>
+  <header id="page-header" hidden><div><h1>Suas memórias, organizadas.</h1><p>Selecione os arquivos ou dias que deseja importar.</p></div></header>
   <main>
-    <p id="notice" role="status"></p>
-    <div class="selection-bar"><label><input id="select-all" type="checkbox">Selecionar todos</label><span id="selection-count" aria-live="polite">Nenhum arquivo selecionado</span></div>
+    <p id="notice" role="status" hidden></p>
+    <p id="empty-state" role="status" hidden>Sem arquivos pendentes.</p>
+    <div id="selection-bar" class="selection-bar" hidden><label><input id="select-all" type="checkbox">Selecionar todos</label><span id="selection-count" aria-live="polite">Nenhum arquivo selecionado</span></div>
     <div id="files"></div>
-    <footer><p class="hint">Após 30 dias na entrada, arquivos reconhecidos são importados com a estrutura padrão. Desconhecidos ficam para revisão.</p><button id="refresh">Atualizar arquivos</button></footer>
+    <footer id="page-footer" hidden><p class="hint">Após 30 dias na entrada, arquivos reconhecidos são importados com a estrutura padrão. Desconhecidos ficam para revisão.</p></footer>
   </main>
   <dialog id="custom-dialog" aria-labelledby="custom-title">
     <div class="dialog-heading"><div><small>ORGANIZE A SELEÇÃO</small><h2 id="custom-title">Importar custom</h2></div><button id="close-custom" aria-label="Fechar importação customizada">Fechar</button></div>
