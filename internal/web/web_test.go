@@ -87,11 +87,11 @@ func TestLayoutsAndSuffix(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if p[0].Destination != "2026/2026-04-04 trilha guararema/photos/ZV-E10/DSC.ARW" {
+	if p[0].Destination != "2026/2026-04-04 trilha guararema/ZV-E10/raw/DSC.ARW" {
 		t.Fatal(p)
 	}
 	p, e = s.plan(Options{IDs: []string{f.ID}, Layout: "none"})
-	if e != nil || p[0].Destination != "2026/2026-04-04/DSC.ARW" {
+	if e != nil || p[0].Destination != "2026/2026-04-04/raw/DSC.ARW" {
 		t.Fatal(p, e)
 	}
 	_, e = s.plan(Options{IDs: []string{f.ID}, Layout: "none", Descriptions: map[string]string{f.Date: "../../escape"}})
@@ -277,7 +277,7 @@ func TestConfirmAndExecuteHTTP(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	if f.Status != "queued" || !strings.Contains(f.Destination, " mecanica/videos/") {
+	if f.Status != "queued" || !strings.Contains(f.Destination, " mecanica/") {
 		t.Fatal(f)
 	}
 	runWork(t, s)

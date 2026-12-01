@@ -44,7 +44,7 @@ func TestOQ001CameraNameAndPriority(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := filepath.Join("2026", f.Date, tc.camera, f.Kind, filepath.Base(tc.name))
+			want := filepath.Join("2026", f.Date, tc.camera, filepath.Base(tc.name))
 			if p[0].Error != "" || p[0].Destination != want {
 				t.Fatal(p)
 			}

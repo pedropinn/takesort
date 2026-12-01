@@ -17,16 +17,21 @@ import (
 
 	"github.com/pinn/takesort/internal/capturedate"
 	"github.com/pinn/takesort/internal/classifier"
-	"github.com/pinn/takesort/internal/mover"
+	"github.com/pinn/takesort/internal/layout"
 )
 
 type PlanItem struct {
-	ID           string             `json:"id"`
-	Source       string             `json:"source"`
-	Destination  string             `json:"destination"`
-	Action       string             `json:"action"`
-	Error        string             `json:"error"`
-	ErrorDetails []importerr.Detail `json:"errorDetails,omitempty"`
+	Warnings       []importerr.Detail `json:"warnings,omitempty"`
+	Group          string             `json:"group,omitempty"`
+	Profile        layout.Profile     `json:"profile,omitempty"`
+	Moves          []layout.Move      `json:"moves,omitempty"`
+	LayoutRevision string             `json:"layoutRevision,omitempty"`
+	ID             string             `json:"id"`
+	Source         string             `json:"source"`
+	Destination    string             `json:"destination"`
+	Action         string             `json:"action"`
+	Error          string             `json:"error"`
+	ErrorDetails   []importerr.Detail `json:"errorDetails,omitempty"`
 }
 
 func (s *Service) plan(o Options) ([]PlanItem, error) {
@@ -52,7 +57,7 @@ func (s *Service) plan(o Options) ([]PlanItem, error) {
 	}
 	result := []PlanItem{}
 	seen := map[string]bool{}
-	destinations := map[string]bool{}
+
 	for _, id := range o.IDs {
 		if seen[id] {
 			continue
@@ -94,14 +99,11 @@ func (s *Service) plan(o Options) ([]PlanItem, error) {
 					return nil, importerr.Wrap(importerr.InvalidOptions, e)
 				}
 			} else if o.Layout == "default" || o.Layout == "" {
-				dir = mover.BuildDestPath(s.media, t, classifier.Classify(f.Path))
-				r, _ := filepath.Rel(s.media, dir)
-				// Apply the suffix only to the day component; keep automatic type folders.
-				parts := strings.Split(r, string(filepath.Separator))
+				day := date
 				if suffix := strings.TrimSpace(o.Descriptions[date]); suffix != "" {
-					parts[1] += " " + suffix
+					day += " " + suffix
 				}
-				dir = filepath.Join(append([]string{o.Subfolder}, parts...)...)
+				dir = filepath.Join(o.Subfolder, t.Format("2006"), day)
 			} else {
 				day := date
 				if suffix := strings.TrimSpace(o.Descriptions[date]); suffix != "" {
@@ -115,42 +117,20 @@ func (s *Service) plan(o Options) ([]PlanItem, error) {
 				if e := component(camera); e != nil {
 					return nil, importerr.Wrap(importerr.InvalidOptions, e)
 				}
-				switch o.Layout {
-				case "type":
-					dir = filepath.Join(dir, mediaTypeFolder(f.Kind))
-				case "camera":
+				if o.Layout == "camera" || o.Layout == "camera/type" || o.Layout == "type/camera" {
 					dir = filepath.Join(dir, camera)
-				case "type/camera":
-					dir = filepath.Join(dir, mediaTypeFolder(f.Kind), camera)
-				case "camera/type":
-					dir = filepath.Join(dir, camera, mediaTypeFolder(f.Kind))
 				}
 			}
 			name := filepath.Base(f.Path)
 			if f.Kind == "proxy" {
 				name = strings.TrimSuffix(name, filepath.Ext(name)) + ".mp4"
 			}
+			p.Group = dir
 			p.Destination = filepath.Join(dir, name)
-			full, e := s.destinationPath(p.Destination)
-			if e != nil {
-				p.Error = e.Error()
-				p.ErrorDetails = importerr.Details(importerr.Wrap(importerr.DestinationStat, e))
-			} else if _, e = os.Lstat(full); e == nil {
-				p.Error = "destino já existe"
-				p.ErrorDetails = importerr.Details(importerr.New(importerr.DestinationExists, p.Error))
-			} else if !os.IsNotExist(e) {
-				p.Error = e.Error()
-				p.ErrorDetails = importerr.Details(importerr.Wrap(importerr.DestinationStat, e))
-			}
-			if destinations[p.Destination] {
-				p.Error = "dois arquivos possuem o mesmo destino"
-				p.ErrorDetails = importerr.Details(importerr.New(importerr.DestinationCollision, p.Error))
-			}
-			destinations[p.Destination] = true
 		}
 		result = append(result, p)
 	}
-	return result, nil
+	return s.adaptivePlan(result)
 }
 func digest(path string) (string, error) {
 	return digestContext(context.Background(), path)
@@ -184,6 +164,31 @@ func syncDir(path string) error {
 // execute persists intent before creating a destination. Recovery only removes a
 // source after both source and destination match the journaled content digest.
 func (s *Service) execute(f *File) (result error) {
+	if f.LayoutGroup != "" {
+		s.mu.Lock()
+		seeds := s.layoutSeeds()
+		s.mu.Unlock()
+		if err := s.layout.Apply(f.LayoutGroup, f.LayoutProfile, seeds); err != nil {
+			return err
+		}
+		entries, err := s.layout.Entries()
+		if err != nil {
+			return err
+		}
+		s.mu.Lock()
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.ID, "web:") {
+				if previous := s.state.Files[strings.TrimPrefix(entry.ID, "web:")]; previous != nil && previous.Status == "done" {
+					previous.Destination = entry.Path
+				}
+			}
+		}
+		err = s.save()
+		s.mu.Unlock()
+		if err != nil {
+			return err
+		}
+	}
 	// Validate before registering rollback, so an old unsafe journal cannot
 	// finalize or remove a file inside the inbox after a configuration change.
 	if f.Destination != "DELETE" {
@@ -352,6 +357,12 @@ func (s *Service) execute(f *File) (result error) {
 	return s.persist(f)
 }
 func (s *Service) persist(f *File) error {
+	// Catalog verification can read large files; keep it outside the queue mutex.
+	if f.Status == "done" && f.LayoutGroup != "" && f.Destination != "DELETE" {
+		if err := s.layout.Register(layout.Entry{ID: "web:" + f.ID, Group: f.LayoutGroup, Path: f.Destination, Kind: classifier.Classify(f.Path), Digest: f.resultDigest()}); err != nil {
+			return err
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	copy := *f
@@ -437,6 +448,8 @@ func (s *Service) work() error {
 			f.ErrorDetails = p.ErrorDetails
 			continue
 		}
+		f.LayoutGroup = p.Group
+		f.LayoutProfile = p.Profile
 		f.Destination = p.Destination
 		if p.Action == "delete" {
 			f.Destination = "DELETE"

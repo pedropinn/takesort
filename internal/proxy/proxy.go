@@ -2,7 +2,6 @@ package proxy
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -20,15 +19,9 @@ func ProcessProxy(src string, destDir string) error {
 	base := filepath.Base(src)
 	ext := filepath.Ext(base)
 	name := strings.TrimSuffix(base, ext)
-	renamedFile := filepath.Join(filepath.Dir(src), name+".mp4")
 
-	if err := os.Rename(src, renamedFile); err != nil {
-		return fmt.Errorf("rename proxy extension: %w", err)
-	}
-
-	if err := mover.MoveFile(renamedFile, destDir); err != nil {
+	if err := mover.MoveFileNamed(src, destDir, name+".mp4"); err != nil {
 		return fmt.Errorf("move proxy: %w", err)
 	}
-
 	return nil
 }

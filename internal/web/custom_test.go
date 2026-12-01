@@ -51,7 +51,6 @@ func TestCustomCombinations(t *testing.T) {
 						if camera {
 							parts = append(parts, f.Camera)
 						}
-						parts = append(parts, "photos")
 						if f == b {
 							parts = append(parts, "raw")
 						}
@@ -69,9 +68,9 @@ func TestCustomCombinations(t *testing.T) {
 func TestCustomPhotoImportUsesReviewedDestinations(t *testing.T) {
 	s := service(t)
 	cases := []struct{ name, destination string }{
-		{"photo.JPG", "2026/2026-05-31/photos/photo.JPG"},
-		{"sony.aRw", "2026/2026-05-31/photos/raw/sony.aRw"},
-		{"photo.DNG", "2026/2026-05-31/photos/raw/photo.DNG"},
+		{"photo.JPG", "2026/2026-05-31/photo.JPG"},
+		{"sony.aRw", "2026/2026-05-31/raw/sony.aRw"},
+		{"photo.DNG", "2026/2026-05-31/raw/photo.DNG"},
 	}
 	o := Options{Custom: &CustomOptions{}, Expected: map[string]string{}}
 	for _, c := range cases {
@@ -124,8 +123,8 @@ func TestCustomPhotoImportUsesReviewedDestinations(t *testing.T) {
 func TestCustomMediaTypesAndDefault(t *testing.T) {
 	s := service(t)
 	for _, tt := range []struct{ name, directory string }{
-		{"A.mp4", "videos"}, {"B.JPG", "photos"}, {"C.ARW", "photos/raw"},
-		{"D.WAV", "audio"}, {"E.LRF", "videos/proxy"}, {"F.dNg", "photos/raw"}, {"G.arw", "photos/raw"},
+		{"A.mp4", ""}, {"B.JPG", ""}, {"C.ARW", "raw"},
+		{"D.WAV", ""}, {"E.LRF", "proxy"}, {"F.dNg", "raw"}, {"G.arw", "raw"},
 	} {
 		name := tt.name
 		f := add(t, s, name)
@@ -175,7 +174,7 @@ func TestCustomYearsCorrectionsAndConflicts(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if p[0].Destination != "2026/2026-05-31/06-01/photos/b.JPG" {
+	if p[0].Destination != "2026/2026-05-31/06-01/b.JPG" {
 		t.Fatal(p)
 	}
 	o.Custom.Description = "../escape"

@@ -8,7 +8,7 @@ import (
 func TestDefaultDescriptionsPreserveAutomaticFolders(t *testing.T) {
 	s := service(t)
 	cases := []struct{ name, sub string }{
-		{"A.mp4", ""}, {"B.OSV", ""}, {"C.JPG", "photos/jpeg"}, {"D.ARW", "photos/raw"}, {"E.DNG", "photos/raw"}, {"F.WAV", "audio"}, {"G.LRF", "videos/proxy"},
+		{"A.mp4", "videos"}, {"B.OSV", "videos"}, {"C.JPG", "photo"}, {"D.ARW", "photo/raw"}, {"E.DNG", "photo/raw"}, {"F.WAV", "audio"}, {"G.LRF", "videos/proxy"},
 	}
 	ids := []string{}
 	for _, c := range cases {
@@ -42,7 +42,7 @@ func TestDefaultDescriptionsPreserveAutomaticFolders(t *testing.T) {
 			t.Fatalf("got %s want %s", p[i].Destination, want)
 		}
 	}
-	if want := "2026/2026-11-18/photos/jpeg/H.JPG"; p[len(p)-1].Destination != want {
+	if want := "2026/2026-11-18/H.JPG"; p[len(p)-1].Destination != want {
 		t.Fatal(p[len(p)-1])
 	}
 	if _, e = s.plan(Options{IDs: ids, Layout: "default", Descriptions: map[string]string{"2026-11-17": "../escape"}}); e == nil {

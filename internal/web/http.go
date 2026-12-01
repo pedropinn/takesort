@@ -212,6 +212,10 @@ func (s *Service) planHandler(confirm bool) http.HandlerFunc {
 			importHTTPError(w, e, http.StatusBadRequest)
 			return
 		}
+		if err := s.layout.Recover(); err != nil {
+			importHTTPError(w, err, http.StatusConflict)
+			return
+		}
 		if err := s.prepareDates(r.Context(), o.IDs); err != nil {
 			importHTTPError(w, err, http.StatusConflict)
 			return
@@ -229,7 +233,8 @@ func (s *Service) planHandler(confirm bool) http.HandlerFunc {
 				if item.Action == "delete" {
 					destination = "DELETE"
 				}
-				if expected, ok := o.Expected[item.ID]; !ok || expected != destination {
+				revision, reviewed := o.Expected["layout:"+item.Group]
+				if expected, ok := o.Expected[item.ID]; !ok || expected != destination || ((reviewed || len(item.Moves) > 0) && revision != item.LayoutRevision) {
 					http.Error(w, "Os destinos mudaram. Revise novamente antes de confirmar.", http.StatusConflict)
 					return
 				}
@@ -242,6 +247,8 @@ func (s *Service) planHandler(confirm bool) http.HandlerFunc {
 			}
 			for _, item := range p {
 				f := s.state.Files[item.ID]
+				f.LayoutGroup = item.Group
+				f.LayoutProfile = item.Profile
 				f.Destination = item.Destination
 				if item.Action == "delete" {
 					f.Destination = "DELETE"

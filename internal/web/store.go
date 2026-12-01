@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/pinn/takesort/internal/importerr"
+	"github.com/pinn/takesort/internal/layout"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -21,6 +22,8 @@ import (
 )
 
 type File struct {
+	LayoutGroup       string             `json:"layoutGroup,omitempty"`
+	LayoutProfile     layout.Profile     `json:"layoutProfile,omitempty"`
 	PreviewSourceID   string             `json:"previewSourceId,omitempty"`
 	PreviewSharedKey  string             `json:"previewSharedKey,omitempty"`
 	PreviewKey        string             `json:"previewKey"`
@@ -97,6 +100,7 @@ type observation struct {
 	Count    int
 }
 type Service struct {
+	layout             *layout.Store
 	previewFlightMu    sync.Mutex
 	previewFlights     map[string]chan struct{}
 	previewTrimMu      sync.Mutex
@@ -156,6 +160,10 @@ func Open(input, media, data string, interval time.Duration, checks int) (*Servi
 	}
 	if inside(s.media, s.input) || inside(s.data, s.input) || inside(s.input, s.data) || inside(s.data, s.media) || inside(s.media, s.data) {
 		return nil, errors.New("destino não pode ficar dentro da entrada; estado precisa ficar separado de ambos")
+	}
+	s.layout = layout.New(s.media, s.input, s.data)
+	if err := s.layout.Recover(); err != nil {
+		return nil, err
 	}
 	s.previewLimit = 512 << 20
 	if v := os.Getenv("TAKESORT_PREVIEW_CACHE_BYTES"); v != "" {

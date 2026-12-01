@@ -3,6 +3,7 @@ package capturedate
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"github.com/pinn/takesort/internal/importerr"
 	"io"
 	"os"
@@ -46,6 +47,11 @@ func copyFile(src, dst string) error {
 // Import stages independently and publishes exclusively. A failed metadata edit
 // falls back to a fresh, verified copy of the original. It never renames over dst.
 func Import(ctx context.Context, src, dst string, date time.Time) (warning string, err error) {
+	return ImportRegistered(ctx, src, dst, date, nil)
+}
+
+// ImportRegistered persists a verified publication before removing the source.
+func ImportRegistered(ctx context.Context, src, dst string, date time.Time, register func(string) error) (warning string, err error) {
 	st, err := os.Lstat(src)
 	if err != nil {
 		return "", importerr.Wrap(importerr.SourceStat, err)
@@ -137,6 +143,11 @@ func Import(ctx context.Context, src, dst string, date time.Time) (warning strin
 	}
 	if err = os.Chtimes(dst, st.ModTime(), st.ModTime()); err != nil {
 		return warning, importerr.Wrap(importerr.TimestampWrite, err)
+	}
+	if register != nil {
+		if err = register(hex.EncodeToString(result[:])); err != nil {
+			return warning, err
+		}
 	}
 	return warning, importerr.Wrap(importerr.SourceRemove, os.Remove(src))
 }

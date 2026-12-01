@@ -129,6 +129,10 @@ func main() {
 		log,
 	)
 
+	stateDir := os.Getenv("TAKESORT_STATE_DIR")
+	if stateDir == "" {
+		stateDir = "/state"
+	}
 	orch := orchestrator.New(orchestrator.Deps{
 		Classifier:       classifierAdapter{},
 		Validator:        validatorAdapter{},
@@ -142,6 +146,7 @@ func main() {
 		DirCleaner:       dirCleanerAdapter{},
 		DateExtractor:    dateExtractAdapter{},
 		Logger:           log,
+		StateDir:         stateDir,
 		MediaDir:         cfg.MediaDir,
 		WatchDir:         cfg.WatchDir,
 		ConflictDir:      cfg.ConflictsDir,

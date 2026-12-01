@@ -13,6 +13,12 @@ import (
 type ErrorCode string
 
 const (
+	LayoutUnregistered        ErrorCode = "IMPORT_LAYOUT_UNREGISTERED"
+	LayoutCatalog             ErrorCode = "IMPORT_LAYOUT_CATALOG"
+	LayoutChanged             ErrorCode = "IMPORT_LAYOUT_CHANGED"
+	LayoutCollision           ErrorCode = "IMPORT_LAYOUT_COLLISION"
+	LayoutMove                ErrorCode = "IMPORT_LAYOUT_MOVE"
+	LayoutBusy                ErrorCode = "IMPORT_LAYOUT_BUSY"
 	ContentRead               ErrorCode = "IMPORT_CONTENT_READ"
 	ContentReadNotFound       ErrorCode = "IMPORT_CONTENT_READ_NOT_FOUND"
 	ContentReadPermission     ErrorCode = "IMPORT_CONTENT_READ_PERMISSION_DENIED"
@@ -200,6 +206,12 @@ type Definition struct {
 }
 
 var definitions = map[ErrorCode]Definition{
+	LayoutUnregistered:        {LayoutUnregistered, "Arquivo sem registro", "Arquivo preservado; origem ou organização anterior não pode ser confirmada."},
+	LayoutCatalog:             {LayoutCatalog, "Falha no catálogo", "Não foi possível persistir ou ler a organização."},
+	LayoutChanged:             {LayoutChanged, "Arquivo registrado alterado", "A reorganização exige revisão do arquivo registrado."},
+	LayoutCollision:           {LayoutCollision, "Colisão na reorganização", "O destino já existe; nenhum arquivo será sobrescrito."},
+	LayoutMove:                {LayoutMove, "Falha na reorganização", "A movimentação registrada pode ser retomada."},
+	LayoutBusy:                {LayoutBusy, "Grupo ocupado", "Aguarde a importação ou retome a reorganização pendente."},
 	ContentRead:               {ContentRead, "Falha ao ler conteúdo", "Não foi possível ler o conteúdo do arquivo. "},
 	ContentReadNotFound:       {ContentReadNotFound, "Falha ao ler conteúdo", "Não foi possível ler o conteúdo do arquivo. Arquivo ou diretório não encontrado."},
 	ContentReadPermission:     {ContentReadPermission, "Falha ao ler conteúdo", "Não foi possível ler o conteúdo do arquivo. Permissão negada."},

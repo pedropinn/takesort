@@ -164,7 +164,7 @@ func TestProcessFile_LRFRenamedAndMovedToProxy(t *testing.T) {
 	err := orch.ProcessFile(srcFile)
 
 	require.NoError(t, err)
-	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-03-15", "videos", "proxy", "DJI_0001.mp4"))
+	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-03-15", "proxy", "DJI_0001.mp4"))
 	assert.NoFileExists(t, srcFile)
 }
 
@@ -314,16 +314,16 @@ func TestProcessFile_DJIProxyFileRoutedByFilenameDate(t *testing.T) {
 	err := orch.ProcessFile(srcFile)
 
 	require.NoError(t, err)
-	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-02-18", "videos", "proxy", "DJI_20260218094732_0004_D.mp4"))
+	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-02-18", "proxy", "DJI_20260218094732_0004_D.mp4"))
 	assert.NoFileExists(t, srcFile)
 }
 
 func TestCAMFormatsUseFilenameDateInAutomaticMode(t *testing.T) {
 	for _, c := range []struct{ name, dest string }{
 		{"CAM_20261119105342_0077_D.OSV", "CAM_20261119105342_0077_D.OSV"},
-		{"CAM_20261119105342_0077_D.WAV", "audio/CAM_20261119105342_0077_D.WAV"},
-		{"CAM_20261119105342_0077_D.LRF", "videos/proxy/CAM_20261119105342_0077_D.mp4"},
-		{"CAM_20261119105342_0077_D.JPG", "photos/jpeg/CAM_20261119105342_0077_D.JPG"},
+		{"CAM_20261119105342_0077_D.WAV", "CAM_20261119105342_0077_D.WAV"},
+		{"CAM_20261119105342_0077_D.LRF", "proxy/CAM_20261119105342_0077_D.mp4"},
+		{"CAM_20261119105342_0077_D.JPG", "CAM_20261119105342_0077_D.JPG"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -341,4 +341,32 @@ func TestCAMFormatsUseFilenameDateInAutomaticMode(t *testing.T) {
 			assert.NoFileExists(t, src)
 		})
 	}
+}
+
+func TestSuccessiveImportsKeepProxyKindAcrossRestarts(t *testing.T) {
+	root := t.TempDir()
+	watch := filepath.Join(root, "in")
+	media := filepath.Join(root, "media")
+	require.NoError(t, os.MkdirAll(watch, 0750))
+	day := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	importFile := func(name string) {
+		t.Helper()
+		src := filepath.Join(watch, name)
+		require.NoError(t, os.WriteFile(src, []byte("content:"+name), 0640))
+		require.NoError(t, os.Chtimes(src, day, day))
+		// A new instance must use the persisted catalog, including the original proxy type.
+		orch := newTestOrchestrator(media, watch, filepath.Join(watch, "conflicts"), filepath.Join(watch, "errors"))
+		require.NoError(t, orch.ProcessFile(src))
+	}
+	importFile("sound.WAV")
+	group := filepath.Join(media, "2026", "2026-01-01")
+	assert.FileExists(t, filepath.Join(group, "sound.WAV"))
+	importFile("clip.LRF")
+	assert.FileExists(t, filepath.Join(group, "audio", "sound.WAV"))
+	assert.FileExists(t, filepath.Join(group, "proxy", "clip.mp4"))
+	importFile("p.JPG")
+	assert.FileExists(t, filepath.Join(group, "videos", "proxy", "clip.mp4"))
+	assert.NoFileExists(t, filepath.Join(group, "proxy", "clip.mp4"))
+	assert.FileExists(t, filepath.Join(group, "photo", "p.JPG"))
+	assert.FileExists(t, filepath.Join(group, "audio", "sound.WAV"))
 }

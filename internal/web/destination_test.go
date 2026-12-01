@@ -49,7 +49,7 @@ func TestNestedInboxRejectsUnsafeDestinations(t *testing.T) {
 			f.Date = "2026-11-17"
 			f.DateSource = dateManual
 			plan, err := s.plan(Options{IDs: []string{f.ID}, Subfolder: "temp", Layout: "default"})
-			if err != nil || plan[0].Error == "" {
+			if err == nil && (len(plan) == 0 || plan[0].Error == "") {
 				t.Fatal("inbox destination accepted", plan, err)
 			}
 			f.Destination = "temp/nested/output.WAV"

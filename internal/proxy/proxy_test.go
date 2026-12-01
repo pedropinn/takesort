@@ -57,3 +57,24 @@ func TestProcessProxy_OriginalFilenamePreserved(t *testing.T) {
 	assert.FileExists(t, filepath.Join(proxyDir, "MY_CUSTOM_NAME.mp4"))
 	assert.NoFileExists(t, srcFile)
 }
+
+func TestProxyPreservesSameStemOriginalAndExistingDestination(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "clip.LRF")
+	original := filepath.Join(root, "clip.mp4")
+	dest := filepath.Join(root, "dest")
+	require.NoError(t, os.WriteFile(src, []byte("proxy"), 0640))
+	require.NoError(t, os.WriteFile(original, []byte("video"), 0640))
+	require.NoError(t, proxy.ProcessProxy(src, dest))
+	content, err := os.ReadFile(original)
+	require.NoError(t, err)
+	assert.Equal(t, "video", string(content))
+	content, err = os.ReadFile(filepath.Join(dest, "clip.mp4"))
+	require.NoError(t, err)
+	assert.Equal(t, "proxy", string(content))
+	require.NoError(t, os.WriteFile(src, []byte("second proxy"), 0640))
+	require.Error(t, proxy.ProcessProxy(src, dest))
+	content, err = os.ReadFile(src)
+	require.NoError(t, err)
+	assert.Equal(t, "second proxy", string(content))
+}

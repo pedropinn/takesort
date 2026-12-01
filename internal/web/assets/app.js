@@ -274,7 +274,9 @@ function modalSummary() {
 }
 function destinationTree(items) {
   const root = new Map();
-  for (const item of items) {
+  const reorganized = new Map();
+  for (const item of items) for (const move of item.moves || []) reorganized.set(move.id, move);
+  for (const item of [...items, ...[...reorganized.values()].map(move => ({action:"move", destination:move.destination}))]) {
     if (item.action !== "move" || !item.destination) continue;
     let node = root;
     for (const part of item.destination.split("/")) { if (!node.has(part)) node.set(part, new Map()); node = node.get(part); }
@@ -290,6 +292,8 @@ function destinationTree(items) {
   }
   walk(root, "");
   for (const item of items.filter(p => p.action !== "move")) lines.push(`${item.action === "delete" ? "EXCLUIR" : "PRESERVAR"}: ${item.source}`);
+  for (const move of reorganized.values()) lines.push(`REORGANIZAR: ${move.source} → ${move.destination}`);
+  for (const item of items) for (const warning of item.warnings || []) lines.push(`AVISO [${warning.code}]: ${warning.technical}`);
   return lines.join("\n");
 }
 function action(id, fn) { $(id).onclick = () => Promise.resolve().then(fn).catch(report); }
@@ -380,6 +384,7 @@ action("plan", async () => {
     $("plan-errors").textContent = items.filter(p => p.error).map(p => `${p.source}: ${p.error}`).join("\n");
     $("confirm").disabled = items.some(p => p.error);
     planned = {...selectedOptions, expected: Object.fromEntries(items.map(p => [p.id, p.action === "delete" ? "DELETE" : p.destination]))};
+    for (const item of items) if (item.moves?.length) planned.expected["layout:"+item.group]=item.layoutRevision;
     $("custom-controls").hidden = importMode === "default";
     $("review").hidden = false; $("custom-notice").textContent = "Confira a árvore de destinos antes de confirmar.";
     $("review").scrollIntoView({behavior: "smooth", block: "nearest"});

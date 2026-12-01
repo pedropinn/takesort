@@ -102,7 +102,7 @@ func TestIntegration_ProxyLRFFlow(t *testing.T) {
 	err := orch.Run(ctx)
 	require.NoError(t, err)
 
-	destFile := filepath.Join(mediaDir, "2026", "2026-04-20", "videos", "proxy", "DJI_0001.mp4")
+	destFile := filepath.Join(mediaDir, "2026", "2026-04-20", "proxy", "DJI_0001.mp4")
 	assert.FileExists(t, destFile)
 	assert.NoFileExists(t, srcFile)
 }
@@ -221,8 +221,23 @@ func TestIntegration_MultipleDatesOrganizedSeparately(t *testing.T) {
 	go func() {
 		fe.ch <- fileA
 		fe.ch <- fileB
-		time.Sleep(200 * time.Millisecond)
-		cancel()
+		deadline := time.NewTimer(5 * time.Second)
+		defer deadline.Stop()
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		defer cancel()
+		for {
+			_, a := os.Stat(filepath.Join(mediaDir, "2026", "2026-01-10", "clipA.mp4"))
+			_, b := os.Stat(filepath.Join(mediaDir, "2026", "2026-07-25", "clipB.mp4"))
+			if a == nil && b == nil {
+				return
+			}
+			select {
+			case <-ticker.C:
+			case <-deadline.C:
+				return
+			}
+		}
 	}()
 
 	err := orch.Run(ctx)
@@ -259,7 +274,7 @@ func TestIntegration_OrphanProcessingOnStartup(t *testing.T) {
 	assert.NoFileExists(t, orphanFile)
 }
 
-func TestIntegration_ErrorFlowMoveFailsGoesToErrors(t *testing.T) {
+func TestIntegration_MoveFailurePreservesOriginal(t *testing.T) {
 	watchDir, mediaDir, conflictDir, errorsDir := setupDirs(t)
 
 	srcFile := filepath.Join(watchDir, "video.mp4")
@@ -303,8 +318,8 @@ func TestIntegration_ErrorFlowMoveFailsGoesToErrors(t *testing.T) {
 	err := orch.Run(ctx)
 	require.NoError(t, err)
 
-	assert.FileExists(t, filepath.Join(errorsDir, "video.mp4"))
-	assert.NoFileExists(t, srcFile)
+	assert.NoFileExists(t, filepath.Join(errorsDir, "video.mp4"))
+	assert.FileExists(t, srcFile)
 }
 
 func TestIntegration_CrossDeviceMoveFallback(t *testing.T) {
@@ -432,8 +447,8 @@ func TestIntegration_SDCardStructureMixedTypesAndHiddenDirs(t *testing.T) {
 	require.NoError(t, err)
 
 	// Media files sorted to correct destinations
-	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-09-01", "DJI_0042.mp4"))
-	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-09-01", "photos", "jpeg", "DJI_0042.jpg"))
+	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-09-01", "videos", "DJI_0042.mp4"))
+	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-09-01", "photo", "DJI_0042.jpg"))
 
 	// Trash file deleted
 	assert.NoFileExists(t, thmFile)
@@ -514,7 +529,7 @@ func TestIntegration_DeepDirectoryTreeCleanedAfterProcessing(t *testing.T) {
 	require.NoError(t, err)
 
 	// File processed
-	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-07-04", "audio", "recording.wav"))
+	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-07-04", "recording.wav"))
 
 	// Entire deep directory tree cleaned up
 	assert.NoDirExists(t, deepDir)
@@ -600,7 +615,7 @@ func TestIntegration_DJINamedJPGRoutedByFilenameDateViaWatcherEvent(t *testing.T
 	require.NoError(t, err)
 
 	// JPG should be routed to photos/jpeg using filename date
-	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-02-18", "photos", "jpeg", "DJI_20260218094732_0004_D.JPG"))
+	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-02-18", "DJI_20260218094732_0004_D.JPG"))
 	assert.NoFileExists(t, srcFile)
 }
 
