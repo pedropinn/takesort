@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pinn/takesort/internal/appdata"
 	"github.com/pinn/takesort/internal/classifier"
 	"github.com/pinn/takesort/internal/importerr"
 )
@@ -136,9 +137,12 @@ func (s *Store) path(rel string) (string, error) {
 }
 func (s *Store) load() (state, error) {
 	st := state{Media: s.root, Entries: map[string]Entry{}}
+	if err := appdata.Check(s.inbox); err != nil {
+		return st, importerr.Wrap(importerr.InvalidPath, err)
+	}
 	data := filepath.Dir(s.file)
-	if within(s.root, s.inbox) || within(data, s.root) || within(s.root, data) || within(data, s.inbox) || within(s.inbox, data) {
-		return st, importerr.New(importerr.InvalidPath, "estado precisa ficar separado da mídia e da entrada")
+	if err := appdata.Validate(s.root, s.inbox, data); err != nil {
+		return st, importerr.Wrap(importerr.InvalidPath, err)
 	}
 	b, e := os.ReadFile(s.file)
 	if os.IsNotExist(e) {

@@ -182,7 +182,7 @@ exec sleep 30
 	case <-time.After(time.Second):
 		t.Fatal("preview worker did not stop")
 	}
-	if _, err := os.Stat(filepath.Join(s.data, "previews", previewKey(f)+".missing")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(s.previews, previewKey(f)+".missing")); !os.IsNotExist(err) {
 		t.Fatal("cancellation cached as unavailable", err)
 	}
 }

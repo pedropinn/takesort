@@ -2,6 +2,7 @@ package cleanup
 
 import (
 	"errors"
+	"github.com/pinn/takesort/internal/appdata"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 // The rootDir itself is never removed. ENOTEMPTY errors are treated as non-errors
 // to handle race conditions where new files appear between checks.
 func CleanEmptyDirs(rootDir string, ignoreDirs []string) error {
+	ignoreDirs = append(append([]string{}, ignoreDirs...), appdata.Root(rootDir))
 	var dirs []string
 
 	err := filepath.WalkDir(rootDir, func(path string, d os.DirEntry, err error) error {

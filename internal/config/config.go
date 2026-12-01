@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"github.com/pinn/takesort/internal/appdata"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -26,6 +27,7 @@ var validLogLevels = map[string]bool{
 
 // Config holds application settings loaded from environment variables.
 type Config struct {
+	StateDir     string
 	WatchDir     string
 	MediaDir     string
 	ConflictsDir string
@@ -54,6 +56,10 @@ func Load() (*Config, error) {
 		cfg.MediaDir = v
 	}
 
+	cfg.StateDir = appdata.State(cfg.WatchDir)
+	if v := os.Getenv("TAKESORT_STATE_DIR"); v != "" {
+		cfg.StateDir = v
+	}
 	cfg.ConflictsDir = filepath.Join(cfg.WatchDir, "conflicts")
 	cfg.ErrorsDir = filepath.Join(cfg.WatchDir, "conflicts", "errors")
 

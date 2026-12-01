@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pinn/takesort/internal/appdata"
 	"github.com/pinn/takesort/internal/config"
 	"github.com/pinn/takesort/internal/web"
 )
@@ -27,7 +28,13 @@ func main() {
 		slog.Error("config", "error", e)
 		os.Exit(1)
 	}
-	s, e := web.Open(cfg.WatchDir, cfg.MediaDir, env("TAKESORT_STATE_DIR", "/state"), cfg.DebounceInterval, cfg.DebounceChecks)
+	if cfg.StateDir == appdata.State(cfg.WatchDir) {
+		if err := appdata.MigrateLegacy(cfg.WatchDir, "/state"); err != nil {
+			slog.Error("state migration", "error", err)
+			os.Exit(1)
+		}
+	}
+	s, e := web.Open(cfg.WatchDir, cfg.MediaDir, cfg.StateDir, cfg.DebounceInterval, cfg.DebounceChecks)
 	if e != nil {
 		slog.Error("queue", "error", e)
 		os.Exit(1)

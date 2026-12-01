@@ -97,7 +97,7 @@ func TestPreviewRejectsSymlinks(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				cache := filepath.Join(s.data, "previews")
+				cache := s.previews
 				if err := os.MkdirAll(cache, 0750); err != nil {
 					t.Fatal(err)
 				}

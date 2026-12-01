@@ -20,6 +20,6 @@ COPY --from=builder /bin/takesort /usr/local/bin/takesort
 COPY --from=builder /bin/takesort-web /usr/local/bin/takesort-web
 COPY docker-entrypoint.sh /usr/local/bin/takesort-entrypoint
 RUN chmod 0755 /usr/local/bin/takesort-entrypoint
-ENV TAKESORT_WATCH_DIR=/media/temp TAKESORT_MEDIA_DIR=/media TAKESORT_STATE_DIR=/state
+ENV TAKESORT_WATCH_DIR=/media/temp TAKESORT_MEDIA_DIR=/media
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/takesort-entrypoint"]

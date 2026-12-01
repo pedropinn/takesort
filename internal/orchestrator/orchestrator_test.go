@@ -370,3 +370,17 @@ func TestSuccessiveImportsKeepProxyKindAcrossRestarts(t *testing.T) {
 	assert.FileExists(t, filepath.Join(group, "photo", "p.JPG"))
 	assert.FileExists(t, filepath.Join(group, "audio", "sound.WAV"))
 }
+
+func TestProcessFileNeverConsumesInternalAppFiles(t *testing.T) {
+	root := t.TempDir()
+	input := filepath.Join(root, "temp")
+	media := filepath.Join(root, "media")
+	orch := newTestOrchestrator(media, input, filepath.Join(input, "conflicts"), filepath.Join(input, "errors"))
+	for _, name := range []string{"app/state/layout.json", "app/previews/cache.JPG", "app/.hidden/data.bin"} {
+		src := filepath.Join(input, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(src), 0750))
+		require.NoError(t, os.WriteFile(src, []byte("keep"), 0640))
+		require.NoError(t, orch.ProcessFile(src))
+		assert.FileExists(t, src)
+	}
+}

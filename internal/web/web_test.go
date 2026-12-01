@@ -455,7 +455,7 @@ func TestRefreshRebuildsDerivedState(t *testing.T) {
 	done.Status = "done"
 	done.Model = "Archived camera"
 	s.state.Options = Options{Layout: "type/camera", Descriptions: map[string]string{"2026-01-01": "trip"}}
-	cache := filepath.Join(s.data, "previews")
+	cache := s.previews
 	if e := os.MkdirAll(cache, 0750); e != nil {
 		t.Fatal(e)
 	}

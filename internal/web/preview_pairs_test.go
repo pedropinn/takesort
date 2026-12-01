@@ -132,10 +132,10 @@ printf jpeg > "$out"
 	}()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		files, _ := filepath.Glob(filepath.Join(s.data, "previews", "*.started"))
+		files, _ := filepath.Glob(filepath.Join(s.previews, "*.started"))
 		if len(files) == 2 {
 			time.Sleep(40 * time.Millisecond)
-			files, _ = filepath.Glob(filepath.Join(s.data, "previews", "*.started"))
+			files, _ = filepath.Glob(filepath.Join(s.previews, "*.started"))
 			if len(files) != 2 {
 				t.Fatal("more than two generators")
 			}

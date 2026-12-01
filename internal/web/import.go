@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pinn/takesort/internal/appdata"
 	"github.com/pinn/takesort/internal/capturedate"
 	"github.com/pinn/takesort/internal/classifier"
 	"github.com/pinn/takesort/internal/layout"
@@ -66,6 +67,9 @@ func (s *Service) plan(o Options) ([]PlanItem, error) {
 		f := s.state.Files[id]
 		if f == nil {
 			return nil, importerr.New(importerr.FileUnavailable, "arquivo não encontrado")
+		}
+		if appdata.Contains(filepath.Join(s.input, f.Path), appdata.Root(s.input)) {
+			return nil, importerr.New(importerr.InvalidPath, "pasta app reservada à aplicação")
 		}
 		p := PlanItem{ID: id, Source: f.Path, Action: "move"}
 		if f.Status != "pending" && f.Status != "error" {
@@ -164,6 +168,9 @@ func syncDir(path string) error {
 // execute persists intent before creating a destination. Recovery only removes a
 // source after both source and destination match the journaled content digest.
 func (s *Service) execute(f *File) (result error) {
+	if appdata.Contains(filepath.Join(s.input, f.Path), appdata.Root(s.input)) {
+		return importerr.New(importerr.InvalidPath, "pasta app reservada à aplicação")
+	}
 	if f.LayoutGroup != "" {
 		s.mu.Lock()
 		seeds := s.layoutSeeds()
@@ -356,7 +363,7 @@ func (s *Service) execute(f *File) (result error) {
 	f.Attempt = nil
 	return s.persist(f)
 }
-func (s *Service) persist(f *File) error {
+func (s *Service) persist(f *File) (result error) {
 	// Catalog verification can read large files; keep it outside the queue mutex.
 	if f.Status == "done" && f.LayoutGroup != "" && f.Destination != "DELETE" {
 		if err := s.layout.Register(layout.Entry{ID: "web:" + f.ID, Group: f.LayoutGroup, Path: f.Destination, Kind: classifier.Classify(f.Path), Digest: f.resultDigest()}); err != nil {
@@ -364,7 +371,14 @@ func (s *Service) persist(f *File) error {
 		}
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer func() {
+		s.mu.Unlock()
+		if result == nil && f.Status == "done" && f.Error == "" {
+			if err := s.cleanupPreviews(); err != nil {
+				slog.Warn("preview cleanup", "error", err)
+			}
+		}
+	}()
 	copy := *f
 	if f.Attempt != nil {
 		copy.Attempt = &MoveAttempt{Files: map[string]string{}}

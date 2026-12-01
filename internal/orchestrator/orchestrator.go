@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/pinn/takesort/internal/appdata"
 	"github.com/pinn/takesort/internal/importerr"
 	"github.com/pinn/takesort/internal/layout"
 	"log/slog"
@@ -115,6 +116,9 @@ func New(deps Deps) *Orchestrator {
 
 // ProcessFile runs the full pipeline for a single file.
 func (o *Orchestrator) ProcessFile(path string) (result error) {
+	if appdata.Contains(path, appdata.Root(o.deps.WatchDir)) {
+		return nil
+	}
 	o.layoutMu.Lock()
 	defer o.layoutMu.Unlock()
 	defer func() {
@@ -285,7 +289,7 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 		"watch", o.deps.WatchDir,
 	)
 
-	ignoreDirs := []string{o.deps.ConflictDir}
+	ignoreDirs := []string{o.deps.ConflictDir, appdata.Root(o.deps.WatchDir)}
 
 	// Process orphan files left in watch dir from previous runs
 	orphans, err := ScanExisting(o.deps.WatchDir, ignoreDirs, o.deps.Logger)
@@ -369,7 +373,7 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 func (o *Orchestrator) catalog() *layout.Store {
 	data := o.deps.StateDir
 	if data == "" {
-		data = filepath.Join(filepath.Dir(o.deps.MediaDir), ".takesort-state")
+		data = appdata.State(o.deps.WatchDir)
 	}
 	return layout.New(o.deps.MediaDir, o.deps.WatchDir, data)
 }

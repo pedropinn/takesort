@@ -74,12 +74,15 @@ func (s *Service) ensurePreview(ctx context.Context, file File, background bool)
 }
 func (s *Service) ensureOwnPreview(ctx context.Context, file File, background bool) (string, bool, error) {
 	key := ownPreviewKey(&file)
-	cache := filepath.Join(s.data, "previews")
+	if !s.previewNeeded(key) {
+		return "", true, errors.New("arquivo já importado")
+	}
+	cache := s.previews
 	dest := filepath.Join(cache, key+".jpg")
 	negative := filepath.Join(cache, key+".missing")
 	cached := func() (bool, error) {
 		for _, suffix := range []string{".jpg", ".missing"} {
-			if _, err := safePath(s.data, filepath.Join("previews", key+suffix)); err != nil {
+			if _, err := safePath(s.input, filepath.Join("app", "previews", key+suffix)); err != nil {
 				return true, err
 			}
 		}
@@ -159,7 +162,7 @@ func (s *Service) ensureOwnPreview(ctx context.Context, file File, background bo
 	}
 	s.mu.Lock()
 	current := s.state.Files[file.ID]
-	valid := current != nil && previewKey(current) == previewKey(&file)
+	valid := current != nil && previewKey(current) == previewKey(&file) && (current.Status == "pending" || current.Status == "error" || current.Status == "queued")
 	s.mu.Unlock()
 	if !valid || (file.Status != "pending" && file.Status != "error" && file.Status != "queued") {
 		return "", true, errors.New("arquivo indisponível")
@@ -188,7 +191,11 @@ func (s *Service) ensureOwnPreview(ctx context.Context, file File, background bo
 	defer cancel()
 	if err = s.generatePreview(ctx, file, source, name); err != nil {
 		if parent.Err() == nil {
-			_ = os.WriteFile(negative, nil, 0640)
+			s.previewTrimMu.Lock()
+			if _, pathErr := safePath(s.input, filepath.Join("app", "previews", key+".missing")); pathErr == nil && s.previewNeeded(key) {
+				_ = os.WriteFile(negative, nil, 0640)
+			}
+			s.previewTrimMu.Unlock()
 		}
 		return "", true, err
 	}
@@ -203,10 +210,16 @@ func (s *Service) ensureOwnPreview(ctx context.Context, file File, background bo
 	if err != nil || st.Size() != file.Size || !st.ModTime().Equal(file.Modified) || previewDependency(s.input, file.Path) != file.PreviewDependency {
 		return "", true, errors.New("arquivo alterado")
 	}
+	s.previewTrimMu.Lock()
+	if !s.previewNeeded(key) {
+		s.previewTrimMu.Unlock()
+		return "", true, errors.New("arquivo já importado")
+	}
+	if _, err = safePath(s.input, filepath.Join("app", "previews", key+".jpg")); err != nil {
+		s.previewTrimMu.Unlock()
+		return "", true, err
+	}
 	if background {
-		// Reserve against actual disk usage under the publication lock, including
-		// the other worker, without evicting current previews to prewarm new ones.
-		s.previewTrimMu.Lock()
 		st, statErr := os.Stat(name)
 		limit := s.previewLimit
 		if limit <= 0 {
@@ -216,15 +229,14 @@ func (s *Service) ensureOwnPreview(ctx context.Context, file File, background bo
 			s.previewTrimMu.Unlock()
 			return "", true, errors.New("orçamento de miniaturas atingido")
 		}
-		err = os.Rename(name, dest)
-		s.previewTrimMu.Unlock()
-		if err != nil {
-			return "", true, err
-		}
-		return dest, true, nil
 	}
-	if err = os.Rename(name, dest); err != nil {
+	err = os.Rename(name, dest)
+	s.previewTrimMu.Unlock()
+	if err != nil {
 		return "", true, err
+	}
+	if background {
+		return dest, true, nil
 	}
 	s.trimPreviews(cache, dest)
 	return dest, true, nil

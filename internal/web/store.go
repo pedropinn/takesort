@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/pinn/takesort/internal/appdata"
 	"github.com/pinn/takesort/internal/importerr"
 	"github.com/pinn/takesort/internal/layout"
 	"log/slog"
@@ -128,6 +129,7 @@ type Service struct {
 	mu                 sync.Mutex
 	state              State
 	input, media, data string
+	previews           string
 	observations       map[string]observation
 	interval           time.Duration
 	checks             int
@@ -143,23 +145,49 @@ func newID() string {
 }
 func Open(input, media, data string, interval time.Duration, checks int) (*Service, error) {
 	s := &Service{previewWake: make(chan struct{}, 1), metadataWake: make(chan struct{}, 1), input: input, media: media, data: data, interval: interval, checks: checks, observations: map[string]observation{}, now: time.Now}
-	for _, p := range []*string{&s.input, &s.media, &s.data} {
-		a, e := filepath.Abs(*p)
-		if e != nil {
-			return nil, e
+	for _, p := range []*string{&s.input, &s.media} {
+		absolute, err := filepath.Abs(*p)
+		if err != nil {
+			return nil, err
 		}
-		*p = a
-		if e = os.MkdirAll(a, 0750); e != nil {
-			return nil, e
+		if err = os.MkdirAll(absolute, 0750); err != nil {
+			return nil, err
 		}
-		resolved, e := filepath.EvalSymlinks(a)
-		if e != nil {
-			return nil, e
+		*p, err = filepath.EvalSymlinks(absolute)
+		if err != nil {
+			return nil, err
 		}
-		*p = resolved
 	}
-	if inside(s.media, s.input) || inside(s.data, s.input) || inside(s.input, s.data) || inside(s.data, s.media) || inside(s.media, s.data) {
-		return nil, errors.New("destino não pode ficar dentro da entrada; estado precisa ficar separado de ambos")
+	if err := appdata.Check(s.input); err != nil {
+		return nil, err
+	}
+	if s.data == "" {
+		s.data = appdata.State(s.input)
+	}
+	var err error
+	s.data, err = filepath.Abs(s.data)
+	if err != nil {
+		return nil, err
+	}
+	if err = appdata.Validate(s.media, s.input, s.data); err != nil {
+		return nil, err
+	}
+	if err = os.MkdirAll(s.data, 0750); err != nil {
+		return nil, err
+	}
+	s.data, err = filepath.EvalSymlinks(s.data)
+	if err != nil {
+		return nil, err
+	}
+	if err = appdata.Validate(s.media, s.input, s.data); err != nil {
+		return nil, err
+	}
+	s.previews, err = safePath(s.input, filepath.Join("app", "previews"))
+	if err != nil {
+		return nil, err
+	}
+	if err = os.MkdirAll(s.previews, 0750); err != nil {
+		return nil, err
 	}
 	s.layout = layout.New(s.media, s.input, s.data)
 	if err := s.layout.Recover(); err != nil {
@@ -222,6 +250,9 @@ func Open(input, media, data string, interval time.Duration, checks int) (*Servi
 		if changed > 0 {
 			slog.Info("pending CAM dates recalculated", "count", changed)
 		}
+	}
+	if err := s.cleanupPreviews(); err != nil {
+		slog.Warn("preview cleanup", "error", err)
 	}
 	return s, nil
 }

@@ -123,3 +123,16 @@ func TestScanExisting_ExcludesIgnoredDirsAtAnyDepth(t *testing.T) {
 	assert.Len(t, files, 1)
 	assert.Equal(t, filepath.Join(normalSubdir, "photo.jpg"), files[0])
 }
+
+func TestScanExistingPreservesAndIgnoresInternalAppTree(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"app/state/layout.json", "app/previews/cache.JPG", "app/.hidden/keep.bin", "card/app/p.JPG"} {
+		path := filepath.Join(root, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0750))
+		require.NoError(t, os.WriteFile(path, []byte("keep"), 0640))
+	}
+	files, err := orchestrator.ScanExisting(root, nil, testLogger)
+	require.NoError(t, err)
+	assert.Equal(t, []string{filepath.Join(root, "card/app/p.JPG")}, files)
+	assert.FileExists(t, filepath.Join(root, "app/.hidden/keep.bin"))
+}

@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pinn/takesort/internal/appdata"
 	"github.com/pinn/takesort/internal/classifier"
 	"github.com/pinn/takesort/internal/cleanup"
 	"github.com/pinn/takesort/internal/config"
@@ -103,6 +104,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	if cfg.StateDir == appdata.State(cfg.WatchDir) {
+		if err := appdata.MigrateLegacy(cfg.WatchDir, "/state"); err != nil {
+			slog.Error("state migration", "error", err)
+			os.Exit(1)
+		}
+	}
 	for _, dir := range []string{cfg.MediaDir, cfg.WatchDir} {
 		if err := os.MkdirAll(dir, 0750); err != nil {
 			slog.Error("create directory", "path", dir, "error", err)
@@ -129,10 +136,6 @@ func main() {
 		log,
 	)
 
-	stateDir := os.Getenv("TAKESORT_STATE_DIR")
-	if stateDir == "" {
-		stateDir = "/state"
-	}
 	orch := orchestrator.New(orchestrator.Deps{
 		Classifier:       classifierAdapter{},
 		Validator:        validatorAdapter{},
@@ -146,7 +149,7 @@ func main() {
 		DirCleaner:       dirCleanerAdapter{},
 		DateExtractor:    dateExtractAdapter{},
 		Logger:           log,
-		StateDir:         stateDir,
+		StateDir:         cfg.StateDir,
 		MediaDir:         cfg.MediaDir,
 		WatchDir:         cfg.WatchDir,
 		ConflictDir:      cfg.ConflictsDir,

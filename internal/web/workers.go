@@ -77,7 +77,7 @@ func previewBytes(cache string) int64 {
 func (s *Service) previewWorker(ctx context.Context) {
 	// One entry per current file, rather than an unbounded queue of versions.
 	seen := map[string]string{}
-	cache := filepath.Join(s.data, "previews")
+	cache := s.previews
 
 	limit := s.previewLimit
 	if limit <= 0 {

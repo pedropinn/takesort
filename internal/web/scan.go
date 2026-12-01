@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pinn/takesort/internal/appdata"
 	"github.com/pinn/takesort/internal/classifier"
 )
 
@@ -36,6 +37,12 @@ func (s *Service) scan() error {
 			return err
 		}
 		if path == s.input {
+			return nil
+		}
+		if appdata.Contains(path, appdata.Root(s.input)) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if strings.HasPrefix(d.Name(), ".") {

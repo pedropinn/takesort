@@ -16,12 +16,19 @@ func (s *Service) sharePreviews() {
 		files = append(files, f)
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
-	for _, f := range files {
-		ext := strings.ToLower(filepath.Ext(f.Path))
-		if (ext == ".jpg" || ext == ".jpeg") && (f.Status == "pending" || f.Status == "error" || f.Status == "queued") {
-			stem := strings.TrimSuffix(f.Path, filepath.Ext(f.Path))
-			if jpgs[stem] == nil {
-				jpgs[stem] = f
+	// Prefer a pending JPEG; keep a completed JPEG as a cache source while its RAW is pending.
+	for _, completed := range []bool{false, true} {
+		for _, f := range files {
+			ext := strings.ToLower(filepath.Ext(f.Path))
+			eligible := f.Status == "pending" || f.Status == "error" || f.Status == "queued"
+			if completed {
+				eligible = f.Status == "done" && f.Error == ""
+			}
+			if (ext == ".jpg" || ext == ".jpeg") && eligible {
+				stem := strings.TrimSuffix(f.Path, filepath.Ext(f.Path))
+				if jpgs[stem] == nil {
+					jpgs[stem] = f
+				}
 			}
 		}
 	}
