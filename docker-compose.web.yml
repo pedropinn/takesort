@@ -1,18 +1,14 @@
 services:
   takesort-web:
-    image: pedropinn/takesort:web-dev-latest
-    build:
-      context: .
-      target: web
+    image: pedropinn/takesort:dev-latest
+    command: ["-mode", "web"]
     ports:
       - "8080:8080"
     volumes:
-      - ./inbox:/inbox
       - ./data:/media
       - ./state:/state
     environment:
       TZ: America/Sao_Paulo
-      TAKESORT_WATCH_DIR: /inbox
-      TAKESORT_MEDIA_DIR: /media
-      TAKESORT_STATE_DIR: /state
+      TAKESORT_DEBOUNCE_INTERVAL: 2s
+      TAKESORT_LOG_LEVEL: info
     restart: unless-stopped

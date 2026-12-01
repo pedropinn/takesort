@@ -154,8 +154,8 @@ func Open(input, media, data string, interval time.Duration, checks int) (*Servi
 		}
 		*p = resolved
 	}
-	if inside(s.input, s.media) || inside(s.media, s.input) || inside(s.data, s.input) || inside(s.input, s.data) || inside(s.data, s.media) || inside(s.media, s.data) {
-		return nil, errors.New("entrada, destino e estado precisam ser diretórios separados, sem sobreposição")
+	if inside(s.media, s.input) || inside(s.data, s.input) || inside(s.input, s.data) || inside(s.data, s.media) || inside(s.media, s.data) {
+		return nil, errors.New("destino não pode ficar dentro da entrada; estado precisa ficar separado de ambos")
 	}
 	s.previewLimit = 512 << 20
 	if v := os.Getenv("TAKESORT_PREVIEW_CACHE_BYTES"); v != "" {

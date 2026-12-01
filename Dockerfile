@@ -13,19 +13,13 @@ RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w -X main.version=${VERSION}
 
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w -X main.version=${VERSION}" -o /bin/takesort-web ./cmd/takesort-web/
 
-# Web runtime (explicit target; default remains automatic)
-FROM alpine:3.21 AS web
+# One runtime image for web and automatic modes.
+FROM alpine:3.21 AS runtime
 RUN apk add --no-cache tzdata ffmpeg exiftool
-COPY --from=builder /bin/takesort-web /usr/local/bin/takesort-web
-ENV TAKESORT_WATCH_DIR=/inbox TAKESORT_MEDIA_DIR=/media TAKESORT_STATE_DIR=/state
-EXPOSE 8080
-ENTRYPOINT ["/usr/local/bin/takesort-web"]
-
-# Stage 2: Minimal runtime image
-FROM alpine:3.21 AS automatic
-
-RUN apk add --no-cache tzdata exiftool
-
 COPY --from=builder /bin/takesort /usr/local/bin/takesort
-
-ENTRYPOINT ["/usr/local/bin/takesort"]
+COPY --from=builder /bin/takesort-web /usr/local/bin/takesort-web
+COPY docker-entrypoint.sh /usr/local/bin/takesort-entrypoint
+RUN chmod 0755 /usr/local/bin/takesort-entrypoint
+ENV TAKESORT_WATCH_DIR=/media/temp TAKESORT_MEDIA_DIR=/media TAKESORT_STATE_DIR=/state
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/takesort-entrypoint"]

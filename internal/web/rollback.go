@@ -56,7 +56,7 @@ func (s *Service) rollback(f *File) error {
 		if _, known := f.Attempt.Files[rel]; known {
 			continue
 		}
-		path, e := safePath(s.media, rel)
+		path, e := s.destinationPath(rel)
 		if e != nil {
 			failures = append(failures, importerr.Wrap(importerr.RollbackCleanup, e))
 			continue
@@ -68,7 +68,7 @@ func (s *Service) rollback(f *File) error {
 		}
 	}
 	for rel, identity := range f.Attempt.Files {
-		path, e := safePath(s.media, rel)
+		path, e := s.destinationPath(rel)
 		if e != nil {
 			failures = append(failures, importerr.Wrap(importerr.RollbackCleanup, e))
 			continue

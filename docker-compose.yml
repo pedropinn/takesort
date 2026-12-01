@@ -1,12 +1,12 @@
 services:
   takesort:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: pedropinn/takesort:dev-latest
+    command: ["-mode", "no-web"]
     volumes:
       - ./data:/media
+      - ./state:/state
     environment:
-      - TZ=America/Sao_Paulo
-      - TAKESORT_DEBOUNCE_INTERVAL=2s
-      - TAKESORT_LOG_LEVEL=info
+      TZ: America/Sao_Paulo
+      TAKESORT_DEBOUNCE_INTERVAL: 2s
+      TAKESORT_LOG_LEVEL: info
     restart: unless-stopped

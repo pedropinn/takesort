@@ -131,7 +131,7 @@ func (s *Service) plan(o Options) ([]PlanItem, error) {
 				name = strings.TrimSuffix(name, filepath.Ext(name)) + ".mp4"
 			}
 			p.Destination = filepath.Join(dir, name)
-			full, e := safePath(s.media, p.Destination)
+			full, e := s.destinationPath(p.Destination)
 			if e != nil {
 				p.Error = e.Error()
 				p.ErrorDetails = importerr.Details(importerr.Wrap(importerr.DestinationStat, e))
@@ -184,6 +184,13 @@ func syncDir(path string) error {
 // execute persists intent before creating a destination. Recovery only removes a
 // source after both source and destination match the journaled content digest.
 func (s *Service) execute(f *File) (result error) {
+	// Validate before registering rollback, so an old unsafe journal cannot
+	// finalize or remove a file inside the inbox after a configuration change.
+	if f.Destination != "DELETE" {
+		if _, err := s.destinationPath(f.Destination); err != nil {
+			return importerr.Wrap(importerr.InvalidPath, err)
+		}
+	}
 	stage := "preparing"
 	if f.Status == "moving" {
 		stage = "recovering"
@@ -194,7 +201,7 @@ func (s *Service) execute(f *File) (result error) {
 			// Once the source is gone, a verified destination is the surviving
 			// original. Finalize it instead of attempting destructive rollback.
 			src, srcErr := safePath(s.input, f.Path)
-			dst, dstErr := safePath(s.media, f.Destination)
+			dst, dstErr := s.destinationPath(f.Destination)
 			if srcErr == nil && dstErr == nil {
 				if _, err := os.Stat(src); os.IsNotExist(err) {
 					if sum, err := digestContext(s.contextFor(f), dst); err == nil && sum == f.resultDigest() {
@@ -220,7 +227,7 @@ func (s *Service) execute(f *File) (result error) {
 			f.Attempt = nil
 			return s.persist(f)
 		}
-		dst, de := safePath(s.media, f.Destination)
+		dst, de := s.destinationPath(f.Destination)
 		if de != nil {
 			return importerr.Wrap(importerr.InvalidPath, de)
 		}
@@ -252,7 +259,7 @@ func (s *Service) execute(f *File) (result error) {
 		f.Attempt = nil
 		return s.persist(f)
 	}
-	dst, e := safePath(s.media, f.Destination)
+	dst, e := s.destinationPath(f.Destination)
 	if e != nil {
 		return importerr.Wrap(importerr.InvalidPath, e)
 	}
@@ -288,7 +295,7 @@ func (s *Service) execute(f *File) (result error) {
 		if e = os.MkdirAll(filepath.Dir(dst), 0750); e != nil {
 			return importerr.Wrap(importerr.DirectoryCreate, e)
 		}
-		if _, e = safePath(s.media, f.Destination); e != nil {
+		if _, e = s.destinationPath(f.Destination); e != nil {
 			return importerr.Wrap(importerr.InvalidPath, e)
 		}
 		// Hard links remain the fast path on compatible filesystems.

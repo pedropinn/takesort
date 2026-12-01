@@ -104,27 +104,6 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Compute web tags
-        id: web-tags
-        env:
-          AUTO_TAGS: ${{ steps.tags-main.outputs.tags || steps.tags-develop.outputs.tags }}
-        run: |
-          WEB_TAGS=$(echo "$AUTO_TAGS" | sed 's/:/:web-/g')
-          echo "tags=$WEB_TAGS" >> "$GITHUB_OUTPUT"
-
-      - name: Build and push web
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          target: web
-          push: true
-          platforms: linux/amd64,linux/arm64
-          tags: ${{ steps.web-tags.outputs.tags }}
-          build-args: |
-            VERSION=${{ steps.tags-main.outputs.version || steps.tags-develop.outputs.version }}
-          cache-from: type=gha,scope=web
-          cache-to: type=gha,mode=max,scope=web
-
       - name: Cleanup old Docker Hub tags
         env:
           DH_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -157,11 +136,10 @@ jobs:
               -H "Authorization: Bearer ${JWT}"
           }
 
-          for FAMILY in "" "web-"; do
           if [ "${{ github.ref }}" = "refs/heads/develop" ]; then
             # Keep max 2 dev-{sha} tags (exclude dev-latest)
             KEEP=2
-            DEV_TAGS=$(echo "$TAGS_JSON" | jq -r '.results[].name' | grep "^${FAMILY}dev-" | grep -v "^${FAMILY}dev-latest$" || true)
+            DEV_TAGS=$(echo "$TAGS_JSON" | jq -r '.results[].name' | grep "^dev-" | grep -v "^dev-latest$" || true)
             COUNT=0
             for tag in $DEV_TAGS; do
               COUNT=$((COUNT + 1))
@@ -175,7 +153,7 @@ jobs:
           if [ "${{ github.ref }}" = "refs/heads/main" ]; then
             # Keep max 4 semver tags vX.Y.Z (exclude latest and vX.Y aliases)
             KEEP=4
-            SEMVER_TAGS=$(echo "$TAGS_JSON" | jq -r '.results[].name' | grep -E "^${FAMILY}v[0-9]+\.[0-9]+\.[0-9]+$" | sort -rV || true)
+            SEMVER_TAGS=$(echo "$TAGS_JSON" | jq -r '.results[].name' | grep -E "^v[0-9]+\.[0-9]+\.[0-9]+$" | sort -rV || true)
             COUNT=0
             for tag in $SEMVER_TAGS; do
               COUNT=$((COUNT + 1))
@@ -185,4 +163,3 @@ jobs:
             done
             echo "Production cleanup: kept $KEEP, deleted $((COUNT > KEEP ? COUNT - KEEP : 0))"
           fi
-          done

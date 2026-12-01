@@ -103,6 +103,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	for _, dir := range []string{cfg.MediaDir, cfg.WatchDir} {
+		if err := os.MkdirAll(dir, 0750); err != nil {
+			slog.Error("create directory", "path", dir, "error", err)
+			os.Exit(1)
+		}
+	}
 	log := logger.Setup(cfg.LogLevel)
 
 	log.Info(logmsg.StartupBegin,

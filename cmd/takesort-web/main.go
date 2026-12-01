@@ -27,7 +27,7 @@ func main() {
 		slog.Error("config", "error", e)
 		os.Exit(1)
 	}
-	s, e := web.Open(env("TAKESORT_WATCH_DIR", "/inbox"), cfg.MediaDir, env("TAKESORT_STATE_DIR", "/state"), cfg.DebounceInterval, cfg.DebounceChecks)
+	s, e := web.Open(cfg.WatchDir, cfg.MediaDir, env("TAKESORT_STATE_DIR", "/state"), cfg.DebounceInterval, cfg.DebounceChecks)
 	if e != nil {
 		slog.Error("queue", "error", e)
 		os.Exit(1)
