@@ -139,9 +139,13 @@ jobs:
           if [ "${{ github.ref }}" = "refs/heads/develop" ]; then
             # Keep max 2 dev-{sha} tags (exclude dev-latest)
             KEEP=2
-            DEV_TAGS=$(echo "$TAGS_JSON" | jq -r '.results[].name' | grep "^dev-" | grep -v "^dev-latest$" || true)
-            COUNT=0
+            DEV_TAGS=$(echo "$TAGS_JSON" | jq -r '.results | sort_by(.last_updated) | reverse | .[].name' | grep "^dev-" | grep -v "^dev-latest$" || true)
+            CURRENT_DEV_TAG="dev-$(printf '%s' '${{ github.sha }}' | cut -c1-7)"
+            COUNT=1
             for tag in $DEV_TAGS; do
+              if [ "$tag" = "$CURRENT_DEV_TAG" ]; then
+                continue
+              fi
               COUNT=$((COUNT + 1))
               if [ "$COUNT" -gt "$KEEP" ]; then
                 delete_tag "$tag"
