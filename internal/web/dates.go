@@ -18,6 +18,9 @@ const (
 )
 
 func automaticDate(path string, modified time.Time) (string, string) {
+	if capturedate.IsDJI(path, capturedate.Metadata{}) {
+		return modified.In(capturedate.Location()).Format("2006-01-02"), dateModtime
+	}
 	if day, ok := dateextract.ExtractDate(filepath.Base(path)); ok {
 		return day.Format("2006-01-02"), dateFilename
 	}
@@ -53,9 +56,7 @@ func refreshDate(f *File) {
 func applyResolvedDate(f *File, resolved File) {
 	if f.DateSource == dateManual {
 		previous := resolved.CaptureTime
-		if resolved.DateSource == dateModtime {
-			previous = time.Time{}
-		}
+
 		f.CaptureTime = capturedate.Manual(f.Date, previous, f.Path)
 	} else {
 		f.Date = resolved.Date

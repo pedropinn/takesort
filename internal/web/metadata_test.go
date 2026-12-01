@@ -5,11 +5,9 @@ import (
 	"github.com/pinn/takesort/internal/capturedate"
 	"image"
 	"image/jpeg"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
@@ -41,11 +39,11 @@ func TestTransformedImportAndRestart(t *testing.T) {
 	f.Status = "queued"
 	runWork(t, s)
 	done := s.state.Files[f.ID]
-	if done.Status != "done" || done.Digest == done.OutputDigest || done.OutputDigest == "" {
+	if done.Status != "done" || done.OutputDigest != "" {
 		t.Fatalf("%+v", done)
 	}
 	got, _, e := capturedate.Read(context.Background(), filepath.Join(s.media, "out.jpg"))
-	if e != nil || got.Format("2006-01-02 15:04:05") != "2026-11-19 10:53:42" {
+	if e != nil || !got.IsZero() {
 		t.Fatal(got, e)
 	}
 	if _, e = os.Stat(path); !os.IsNotExist(e) {
@@ -56,25 +54,14 @@ func TestTransformedImportAndRestart(t *testing.T) {
 		t.Fatal(e)
 	}
 }
-func TestMetadataWarningNotifications(t *testing.T) {
+func TestImportDoesNotWriteMetadataWarnings(t *testing.T) {
 	s := service(t)
 	f := add(t, s, "CAM_20261119105342_0077_D.JPG")
 	f.Status = "queued"
 	f.Destination = "out.jpg"
 	runWork(t, s)
-	if s.state.Files[f.ID].Status != "done" || len(s.state.Notifications) != 1 {
+	if s.state.Files[f.ID].Status != "done" || len(s.state.Notifications) != 0 {
 		t.Fatal(s.state)
-	}
-	req := httptest.NewRequest("POST", "/api/notifications/read", strings.NewReader("{}"))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, req)
-	if w.Code != 200 {
-		t.Fatal(w.Body)
-	}
-	reopened, e := Open(s.input, s.media, s.data, time.Second, 1)
-	if e != nil || !reopened.state.Notifications[0].Read {
-		t.Fatal(e)
 	}
 	if b, e := os.ReadFile(filepath.Join(s.media, "out.jpg")); e != nil || string(b) != "original media content" {
 		t.Fatal(string(b), e)
@@ -102,6 +89,8 @@ func TestTransformedRecovery(t *testing.T) {
 		f = entry
 	}
 	f.Destination = "out.jpg"
+	f.DateSource = dateManual
+	f.CaptureTime = capturedate.Manual("2025-02-03", time.Time{}, f.Path)
 	f.Status = "moving"
 	f.Digest, _ = digest(src)
 	f.Attempt = &MoveAttempt{Files: map[string]string{}}

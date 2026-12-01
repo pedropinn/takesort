@@ -190,6 +190,9 @@ function render() {
         const remaining = Math.max(0, Math.ceil((new Date(file.firstSeen).getTime() + 30 * 86400000 - Date.now()) / 86400000));
         card.append(el("small", `${remaining} dias até importação padrão · ${file.cameraSource || "sem identificação"}`));
         if (file.conflict) card.append(el("p", "Câmeras divergentes na associação", "error"));
+        if(file.status === "pending" && file.error) card.append(el("small",file.error));
+        if(file.metadataEdit?.status === "queued" || file.metadataEdit?.status === "writing") card.append(el("small","Alterando data…"));
+        if(file.metadataEdit?.status === "error") card.append(el("small",`Falha ao alterar data: ${file.metadataEdit.errors?.[0]?.technical || "Revise e salve novamente."}`));
         if(file.metadataErrors?.length)card.append(el("small",file.metadataRead ? `Metadados indisponíveis: ${file.metadataErrors[0].description}` : "Falha na leitura; nova tentativa de metadados pendente."));
         if (file.error) card.append(el("p", file.error, "error"));
         grid.append(card);

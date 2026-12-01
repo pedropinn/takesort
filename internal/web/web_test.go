@@ -119,6 +119,7 @@ func TestDeadlinePersistsAndImportsDefault(t *testing.T) {
 	unknown := add(t, s, "A.odd")
 	a.Date = "2026-04-04"
 	a.DateSource = dateManual
+	a.MetadataEdit = &DateEdit{Status: "done", Applied: a.Date}
 	a.FirstSeen = now
 	a.Model = "360"
 	s.state.Options = Options{Descriptions: map[string]string{a.Date: "ignored"}, Layout: "type/camera"}

@@ -250,7 +250,7 @@ func TestProcessFile_NoExtensionStillMovedToErrors(t *testing.T) {
 	assert.NoFileExists(t, srcFile)
 }
 
-func TestProcessFile_DJIFilenameDateWinsOverModTime(t *testing.T) {
+func TestProcessFile_DJIModTimeWinsOverFilenameDate(t *testing.T) {
 	tmpDir := t.TempDir()
 	watchDir := filepath.Join(tmpDir, "temp")
 	mediaDir := filepath.Join(tmpDir, "media")
@@ -269,7 +269,7 @@ func TestProcessFile_DJIFilenameDateWinsOverModTime(t *testing.T) {
 	err := orch.ProcessFile(srcFile)
 
 	require.NoError(t, err)
-	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-02-18", "DJI_20260218094732_0004_D.MP4"))
+	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-03-22", "DJI_20260218094732_0004_D.MP4"))
 	assert.NoFileExists(t, srcFile)
 }
 
@@ -295,7 +295,7 @@ func TestProcessFile_NonDJIFileFallsBackToModTime(t *testing.T) {
 	assert.NoFileExists(t, srcFile)
 }
 
-func TestProcessFile_DJIProxyFileRoutedByFilenameDate(t *testing.T) {
+func TestProcessFile_DJIProxyFileRoutedByModtime(t *testing.T) {
 	tmpDir := t.TempDir()
 	watchDir := filepath.Join(tmpDir, "temp")
 	mediaDir := filepath.Join(tmpDir, "media")
@@ -314,11 +314,11 @@ func TestProcessFile_DJIProxyFileRoutedByFilenameDate(t *testing.T) {
 	err := orch.ProcessFile(srcFile)
 
 	require.NoError(t, err)
-	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-02-18", "proxy", "DJI_20260218094732_0004_D.mp4"))
+	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-03-22", "proxy", "DJI_20260218094732_0004_D.mp4"))
 	assert.NoFileExists(t, srcFile)
 }
 
-func TestCAMFormatsUseFilenameDateInAutomaticMode(t *testing.T) {
+func TestCAMFormatsUseModtimeInAutomaticMode(t *testing.T) {
 	for _, c := range []struct{ name, dest string }{
 		{"CAM_20261119105342_0077_D.OSV", "CAM_20261119105342_0077_D.OSV"},
 		{"CAM_20261119105342_0077_D.WAV", "CAM_20261119105342_0077_D.WAV"},
@@ -337,7 +337,7 @@ func TestCAMFormatsUseFilenameDateInAutomaticMode(t *testing.T) {
 			require.NoError(t, os.Chtimes(src, wrong, wrong))
 			orch := newTestOrchestrator(media, watch, conflicts, filepath.Join(conflicts, "errors"))
 			require.NoError(t, orch.ProcessFile(src))
-			assert.FileExists(t, filepath.Join(media, "2026", "2026-11-19", c.dest))
+			assert.FileExists(t, filepath.Join(media, "2026", "2026-11-30", c.dest))
 			assert.NoFileExists(t, src)
 		})
 	}

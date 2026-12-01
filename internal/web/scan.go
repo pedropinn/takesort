@@ -81,6 +81,9 @@ func (s *Service) scan() error {
 			}
 		}
 		if old != nil {
+			if old.MetadataEdit != nil && (old.MetadataEdit.Status == "queued" || old.MetadataEdit.Status == "writing") {
+				return nil
+			}
 			if old.Status == "moving" || old.Status == "queued" {
 				return nil
 			}

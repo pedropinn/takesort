@@ -13,6 +13,10 @@ import (
 type ErrorCode string
 
 const (
+	DateEditFailed            ErrorCode = "METADATA_DATE_EDIT_FAILED"
+	DateEditChanged           ErrorCode = "METADATA_DATE_EDIT_SOURCE_CHANGED"
+	DateEditRecovery          ErrorCode = "METADATA_DATE_EDIT_RECOVERY"
+	ImportReview              ErrorCode = "IMPORT_REVIEW_REQUIRED"
 	LayoutUnregistered        ErrorCode = "IMPORT_LAYOUT_UNREGISTERED"
 	LayoutCatalog             ErrorCode = "IMPORT_LAYOUT_CATALOG"
 	LayoutChanged             ErrorCode = "IMPORT_LAYOUT_CHANGED"
@@ -206,6 +210,10 @@ type Definition struct {
 }
 
 var definitions = map[ErrorCode]Definition{
+	DateEditFailed:            {DateEditFailed, "Falha ao alterar data", "Não foi possível gravar a data; arquivo preservado para revisão."},
+	DateEditChanged:           {DateEditChanged, "Origem alterada", "O arquivo mudou durante a edição de data."},
+	DateEditRecovery:          {DateEditRecovery, "Edição interrompida", "A edição de data precisa de revisão antes de continuar."},
+	ImportReview:              {ImportReview, "Revise os destinos", "A seleção mudou após editar metadados; revise os destinos novamente."},
 	LayoutUnregistered:        {LayoutUnregistered, "Arquivo sem registro", "Arquivo preservado; origem ou organização anterior não pode ser confirmada."},
 	LayoutCatalog:             {LayoutCatalog, "Falha no catálogo", "Não foi possível persistir ou ler a organização."},
 	LayoutChanged:             {LayoutChanged, "Arquivo registrado alterado", "A reorganização exige revisão do arquivo registrado."},

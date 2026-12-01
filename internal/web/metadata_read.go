@@ -4,7 +4,6 @@ import (
 	"context"
 	"github.com/pinn/takesort/internal/capturedate"
 	"github.com/pinn/takesort/internal/importerr"
-	"path/filepath"
 	"time"
 )
 
@@ -60,15 +59,7 @@ func (s *Service) checkMetadata(ctx context.Context, id string) error {
 		f.Model = result.Model
 		f.MetadataErrors = nil
 	}
-	t, source := result.Date, "metadata"
-	if t.IsZero() {
-		source = "modtime"
-		t = f.Modified
-		if named, ok := capturedate.FromName(filepath.Base(path)); ok {
-			t = named
-			source = "filename"
-		}
-	}
+	t, source := capturedate.Resolved(f.Path, f.Modified, result)
 	resolved := *f
 	resolved.Date = t.Format("2006-01-02")
 	resolved.DateSource = source

@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"github.com/pinn/takesort/internal/capturedate"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -77,7 +78,7 @@ func TestPrepareDatesDoesNotBlockQueueAndHonorsMetadata(t *testing.T) {
 	if err := s.prepareDates(context.Background(), []string{f.ID}); err != nil {
 		t.Fatal(err)
 	}
-	if f.Date != "2024-02-03" || f.DateSource != "metadata" || !f.DateRead {
+	if f.Date != f.Modified.In(capturedate.Location()).Format("2006-01-02") || f.DateSource != "modtime" || !f.DateRead {
 		t.Fatal(f)
 	}
 }

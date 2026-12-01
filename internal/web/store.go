@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/pinn/takesort/internal/appdata"
+	"github.com/pinn/takesort/internal/capturedate"
 	"github.com/pinn/takesort/internal/importerr"
 	"github.com/pinn/takesort/internal/layout"
 	"log/slog"
@@ -23,6 +24,10 @@ import (
 )
 
 type File struct {
+	ReviewRequired     bool               `json:"reviewRequired,omitempty"`
+	ConfirmedDate      string             `json:"confirmedDate,omitempty"`
+	MetadataEdit       *DateEdit          `json:"metadataEdit,omitempty"`
+	ConfirmedMoves     string             `json:"confirmedMoves,omitempty"`
 	LayoutGroup        string             `json:"layoutGroup,omitempty"`
 	LayoutProfile      layout.Profile     `json:"layoutProfile,omitempty"`
 	PreviewPairVersion string             `json:"previewPairVersion,omitempty"`
@@ -90,11 +95,12 @@ type Notification struct {
 	Read    bool               `json:"read"`
 }
 type State struct {
-	MetadataCycle uint64           `json:"metadataCycle"`
-	ImportSession *ImportSession   `json:"importSession,omitempty"`
-	Notifications []Notification   `json:"notifications"`
-	Files         map[string]*File `json:"files"`
-	Options       Options          `json:"options"`
+	DateEditSequence uint64           `json:"dateEditSequence"`
+	MetadataCycle    uint64           `json:"metadataCycle"`
+	ImportSession    *ImportSession   `json:"importSession,omitempty"`
+	Notifications    []Notification   `json:"notifications"`
+	Files            map[string]*File `json:"files"`
+	Options          Options          `json:"options"`
 }
 type observation struct {
 	Size     int64
@@ -102,6 +108,8 @@ type observation struct {
 	Count    int
 }
 type Service struct {
+	writeDate          func(context.Context, string, string, time.Time) error
+	hashFile           func(context.Context, string) (string, error)
 	layout             *layout.Store
 	previewFlightMu    sync.Mutex
 	previewFlights     map[string]chan struct{}
@@ -215,6 +223,14 @@ func Open(input, media, data string, interval time.Duration, checks int) (*Servi
 		return nil, e
 	}
 	for _, f := range s.state.Files {
+		if f.DateSource == dateManual && f.MetadataEdit == nil && capturedate.Eligible(f.Path) && (f.Status == "pending" || f.Status == "error" || f.Status == "queued") {
+			target := f.CaptureTime
+			if target.IsZero() {
+				target = capturedate.Manual(f.Date, f.Modified.In(capturedate.Location()), f.Path)
+			}
+			s.state.DateEditSequence++
+			f.MetadataEdit = &DateEdit{Version: 1, Target: target, Status: "queued", Sequence: s.state.DateEditSequence}
+		}
 		if metadataPending(f) && f.MetadataCycle == 0 {
 			s.enrollMetadata(f)
 		}
