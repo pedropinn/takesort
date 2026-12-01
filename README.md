@@ -7,26 +7,93 @@ Monitora a pasta `/media/temp` e move cada arquivo para `/media/{YYYY}/{YYYY-MM-
 
 | Extensao | Destino |
 |----------|---------|
-| `.mp4` | `{YYYY-MM-DD}/` |
-| `.jpg` | `{YYYY-MM-DD}/photos/jpeg/` |
-| `.dng` | `{YYYY-MM-DD}/photos/raw/` |
+| `.mp4`, `.osv` | `{YYYY-MM-DD}/` |
+| `.jpg`, `.jpeg` | `{YYYY-MM-DD}/photos/jpeg/` |
+| `.dng`, `.arw` | `{YYYY-MM-DD}/photos/raw/` |
 | `.wav` | `{YYYY-MM-DD}/audio/` |
 | `.lrf`, `.lrv` | `{YYYY-MM-DD}/videos/proxy/` |
 | `.thm`, `.srt` | Deletado |
 
 ## Docker Compose
+
+Uma única imagem pública roda os dois modos. Sem argumentos, ela inicia a web;
+use `-mode no-web` para o automático. Ambos leem `/media/temp` e organizam em
+`/media`. Escolha apenas um dos exemplos para os mesmos arquivos.
+
+### Versão web
+
+Salve como `docker-compose.web.yml`:
+
+```yaml
+services:
+  takesort-web:
+    image: pedropinn/takesort:dev-latest
+    command: ["-mode", "web"]
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/media
+      - ./state:/state
+    environment:
+      TZ: America/Sao_Paulo
+      TAKESORT_DEBOUNCE_INTERVAL: 2s
+      TAKESORT_LOG_LEVEL: info
+    restart: unless-stopped
+```
+
+### Versão automática
+
+Salve como `docker-compose.yml`. A imagem e os volumes são os mesmos; o modo muda
+pela flag e não é necessário expor a porta HTTP:
+
 ```yaml
 services:
   takesort:
-    image: pedropinn/takesort:latest
-    user: "3000:3000"
+    image: pedropinn/takesort:dev-latest
+    command: ["-mode", "no-web"]
     volumes:
-      - /mnt/hdd/media/videos:/media
+      - ./data:/media
+      - ./state:/state
     environment:
-      - TAKESORT_DEBOUNCE_INTERVAL=2s
-      - TAKESORT_LOG_LEVEL=info
+      TZ: America/Sao_Paulo
+      TAKESORT_DEBOUNCE_INTERVAL: 2s
+      TAKESORT_LOG_LEVEL: info
     restart: unless-stopped
 ```
+
+Não é necessário clonar o repositório nem compilar. Para iniciar a web:
+
+```sh
+mkdir -p data/temp state
+docker compose -f docker-compose.web.yml pull
+docker compose -f docker-compose.web.yml up -d
+```
+
+Abra `http://localhost:8080` e coloque os arquivos em `./data/temp`.
+Para iniciar o automático, use os mesmos comandos com `-f docker-compose.yml`.
+Nesse modo, os arquivos são processados assim que ficam estáveis, sem revisão;
+extensões desconhecidas são excluídas e diretórios ocultos são removidos.
+Na web, desconhecidos e ocultos são preservados, e os reconhecidos pendentes
+podem ser importados automaticamente após 30 dias.
+
+Para atualizar a imagem, repita `pull` e `up -d`. Consulte logs com
+`docker compose -f docker-compose.web.yml logs -f` e pare com
+`docker compose -f docker-compose.web.yml stop` (ou use o arquivo automático).
+Ajuste as permissões dos diretórios ao UID/GID do container, podendo definir
+`user: "3000:3000"` nos dois exemplos quando esse for o usuário desejado.
+
+A tag `dev-latest` acompanha `develop`, onde a imagem unificada é publicada
+primeiro. A linha estável `latest` recebe essa mudança após publicação na `main`.
+**Ao migrar para a imagem unificada, instalações automáticas precisam informar
+`-mode no-web`, pois o novo padrão é web.** As imagens antigas `web-*` não são
+mais atualizadas; use a mesma imagem dos exemplos para os dois modos.
+
+Para desenvolver a partir do código, construa uma única imagem com
+`docker build -t takesort:local .` e use `takesort:local` no campo `image` do
+Compose escolhido. Os binários `takesort` (automático) e `takesort-web` continuam
+disponíveis diretamente na imagem; o entrypoint escolhe entre eles e encaminha
+os sinais de encerramento ao processo. `docker run --rm takesort:local --help`
+mostra as opções de inicialização.
 
 ## Configuracao
 
@@ -41,16 +108,18 @@ Para melhor performance, monte watch e media no mesmo volume/filesystem para que
 
 ## Importação assistida pela web
 
-A variante web recebe arquivos em `/inbox`, aguarda revisão e move os selecionados
-para `/media`. Entrada, destino e estado devem ser diretórios separados, sem
-sobreposição. A imagem automática continua usando `/media/temp` como antes.
+O modo web recebe arquivos em `/media/temp`, aguarda revisão e move os selecionados
+para `/media`, usando a mesma imagem e os mesmos padrões do automático. A entrada
+pode ficar dentro da raiz de mídia, mas nenhum destino de importação pode ficar
+dentro da entrada. O estado (`/state`) precisa ficar separado de ambos. Caminhos
+personalizados definidos pelas variáveis de ambiente continuam aceitos.
 As duas variantes agora reconhecem RAW Sony `.ARW` e vídeo DJI 360 `.OSV`.
 
 ```sh
-docker compose -f docker-compose.web.yml up -d --build
+docker compose -f docker-compose.web.yml up -d
 ```
 
-Abra `http://localhost:8080`. Copie os cartões para `./inbox`, de preferência em
+Abra `http://localhost:8080`. Copie os cartões para `./data/temp`, de preferência em
 uma pasta por cartão. A descoberta espera a estabilidade do tamanho/data antes
 de disponibilizar os arquivos. Selecione arquivos ou grupos, confira câmera/data,
 escolha a organização e revise os destinos antes de confirmar.
@@ -76,7 +145,7 @@ ocultos são preservados. Conflitos e falhas permanecem para revisão, sem sobre
 Mantenha `/state` persistente e com backup: contém a fila, associações e registro
 de movimentações para recuperação após reinícios. O diretório precisa ser gravável
 pelo UID/GID do container, assim como entrada e destino. Não execute duas instâncias
-sobre os mesmos diretórios nem a imagem automática sobre a entrada web.
+sobre os mesmos diretórios nem os dois modos sobre a mesma entrada.
 No mesmo volume, a publicação usa hard link sem copiar o conteúdo. Entre volumes,
 a execução copia para temporário. Volumes sem suporte a hard links usam renomeação
 sem sobrescrita; se indisponível, criação exclusiva e cópia verificada do destino.
@@ -101,15 +170,17 @@ com VPN ou proxy autenticado. Não publique a porta diretamente na internet.
 
 | Variável web | Padrão | Uso |
 |---|---|---|
-| `TAKESORT_WATCH_DIR` | `/inbox` | Entrada para revisão |
+| `TAKESORT_WATCH_DIR` | `/media/temp` | Entrada compartilhada pelos dois modos |
 | `TAKESORT_MEDIA_DIR` | `/media` | Destino organizado |
 | `TAKESORT_STATE_DIR` | `/state` | Fila persistente e cache |
 | `TAKESORT_HTTP_ADDR` | `:8080` | Endereço HTTP |
 
 As variáveis de debounce existentes também se aplicam à entrada web.
-As imagens web incluem ExifTool e FFmpeg; a automática continua mínima.
-Tags web: `web-latest`, `web-vX.Y.Z`, `web-vX.Y` na main;
-`web-dev-latest` e `web-dev-<sha>` na develop. Ambas suportam amd64/arm64.
+A imagem unificada inclui ExifTool, FFmpeg e dados de fuso horário nos dois modos.
+Tags compartilhadas: `latest`, `vX.Y.Z`, `vX.Y` na main; `dev-latest` e
+`dev-<sha>` na develop, com suporte a amd64/arm64. O estado é utilizado pela web;
+o automático não depende dele. `TAKESORT_DEBOUNCE_CHECKS` vale para ambos (padrão 5);
+`TAKESORT_LOG_LEVEL` controla o logger do automático.
 
 Os proxies `.LRF`/`.LRV` mantêm o nome-base e recebem a extensão `.mp4`.
 Arquivos `.OSV` e nomes `CAM_<14 dígitos>_<sequência>_D` com extensão JPG, LRF,
