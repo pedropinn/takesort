@@ -23,18 +23,19 @@ import (
 )
 
 type File struct {
-	LayoutGroup       string             `json:"layoutGroup,omitempty"`
-	LayoutProfile     layout.Profile     `json:"layoutProfile,omitempty"`
-	PreviewSourceID   string             `json:"previewSourceId,omitempty"`
-	PreviewSharedKey  string             `json:"previewSharedKey,omitempty"`
-	PreviewKey        string             `json:"previewKey"`
-	PreviewDependency string             `json:"previewDependency,omitempty"`
-	MetadataAttempts  int                `json:"metadataAttempts"`
-	MetadataNext      time.Time          `json:"metadataNext,omitempty"`
-	MetadataErrors    []importerr.Detail `json:"metadataErrors,omitempty"`
-	MetadataVersion   uint64             `json:"metadataVersion"`
-	MetadataCycle     uint64             `json:"metadataCycle"`
-	PreviewGeneration uint64             `json:"previewGeneration"`
+	LayoutGroup        string             `json:"layoutGroup,omitempty"`
+	LayoutProfile      layout.Profile     `json:"layoutProfile,omitempty"`
+	PreviewPairVersion string             `json:"previewPairVersion,omitempty"`
+	PreviewSourceID    string             `json:"previewSourceId,omitempty"`
+	PreviewSharedKey   string             `json:"previewSharedKey,omitempty"`
+	PreviewKey         string             `json:"previewKey"`
+	PreviewDependency  string             `json:"previewDependency,omitempty"`
+	MetadataAttempts   int                `json:"metadataAttempts"`
+	MetadataNext       time.Time          `json:"metadataNext,omitempty"`
+	MetadataErrors     []importerr.Detail `json:"metadataErrors,omitempty"`
+	MetadataVersion    uint64             `json:"metadataVersion"`
+	MetadataCycle      uint64             `json:"metadataCycle"`
+	PreviewGeneration  uint64             `json:"previewGeneration"`
 
 	ErrorDetails      []importerr.Detail `json:"errorDetails,omitempty"`
 	WarningDetails    []importerr.Detail `json:"warningDetails,omitempty"`

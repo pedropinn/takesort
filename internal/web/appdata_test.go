@@ -186,3 +186,36 @@ while [ ! -f '`+release+`' ]; do sleep 0.01; done
 		})
 	}
 }
+
+func TestImportedJPEGPreviewDoesNotAttachToNewOrChangedRaw(t *testing.T) {
+	s := service(t)
+	raw := add(t, s, "DSC.ARW")
+	jpg := add(t, s, "DSC.JPG")
+	jpg.Status = "done"
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
+	if raw.PreviewSourceID != jpg.ID {
+		t.Fatal("original RAW lost its shared JPEG")
+	}
+	raw.Modified = raw.Modified.Add(time.Second)
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
+	if raw.PreviewSourceID != "" {
+		t.Fatal("changed RAW used an older imported JPEG")
+	}
+	fresh := add(t, s, "new/IMG.ARW")
+	old := add(t, s, "new/IMG.JPG")
+	old.Status = "done"
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
+	fresh.PreviewSourceID, fresh.PreviewPairVersion = "", ""
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
+	if fresh.PreviewSourceID != "" {
+		t.Fatal("new RAW attached to an old imported JPEG")
+	}
+}

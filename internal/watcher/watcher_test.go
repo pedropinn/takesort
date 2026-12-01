@@ -173,8 +173,11 @@ func TestWatcher_HiddenDirCreatedAtRuntimeIsDeleted(t *testing.T) {
 
 	// Create a hidden directory at runtime
 	hiddenDir := filepath.Join(tmpDir, ".Trashes")
-	require.NoError(t, os.MkdirAll(hiddenDir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(hiddenDir, "junk.dat"), []byte("junk"), 0o644))
+	// Publish a complete directory, avoiding a race with its immediate deletion.
+	staging := filepath.Join(t.TempDir(), ".Trashes")
+	require.NoError(t, os.MkdirAll(staging, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(staging, "junk.dat"), []byte("junk"), 0644))
+	require.NoError(t, os.Rename(staging, hiddenDir))
 
 	time.Sleep(300 * time.Millisecond)
 
