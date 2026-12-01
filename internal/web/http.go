@@ -4,7 +4,6 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
-	"github.com/pinn/takesort/internal/capturedate"
 	"github.com/pinn/takesort/internal/importerr"
 	"io"
 	"io/fs"
@@ -150,7 +149,7 @@ func (s *Service) Handler() http.Handler {
 		defer s.mu.Unlock()
 		for _, id := range q.IDs {
 			f := s.state.Files[id]
-			if f == nil || f.Status == "queued" || f.Status == "moving" || f.Status == "done" {
+			if f == nil || f.Status == "moving" || f.Status == "done" || f.Status == "queued" && (q.Camera != nil || q.Association != "") {
 				http.Error(w, "arquivo indisponível", http.StatusConflict)
 				return
 			}
@@ -162,14 +161,9 @@ func (s *Service) Handler() http.Handler {
 				f.Manual = *q.Camera
 			}
 			if q.Date != nil {
-				previous := f.CaptureTime
-				if f.DateSource == dateModtime || f.DateSource == dateLegacy {
-					previous = time.Time{}
-				}
-				f.CaptureTime = capturedate.Manual(*q.Date, previous, f.Path)
-				f.Date = *q.Date
-				f.DateSource = dateManual
+				s.enqueueDate(f, *q.Date)
 			}
+
 			if q.Association == "link" {
 				f.AssociationCamera = ""
 				f.Association = group
@@ -247,6 +241,11 @@ func (s *Service) planHandler(confirm bool) http.HandlerFunc {
 			}
 			for _, item := range p {
 				f := s.state.Files[item.ID]
+				if day := o.Dates[item.ID]; day != "" {
+					s.enqueueDate(f, day)
+				}
+				f.ConfirmedDate = f.Date
+				f.ConfirmedMoves = item.LayoutRevision
 				f.LayoutGroup = item.Group
 				f.LayoutProfile = item.Profile
 				f.Destination = item.Destination
@@ -255,6 +254,8 @@ func (s *Service) planHandler(confirm bool) http.HandlerFunc {
 				}
 				f.Status = "queued"
 				f.Error = ""
+				f.ErrorDetails = nil
+				f.ReviewRequired = false
 			}
 			ids := []string{}
 			for _, item := range p {

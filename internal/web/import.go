@@ -216,7 +216,7 @@ func (s *Service) execute(f *File) (result error) {
 			dst, dstErr := s.destinationPath(f.Destination)
 			if srcErr == nil && dstErr == nil {
 				if _, err := os.Stat(src); os.IsNotExist(err) {
-					if sum, err := digestContext(s.contextFor(f), dst); err == nil && sum == f.resultDigest() {
+					if sum, err := s.fileDigest(s.contextFor(f), dst); err == nil && sum == f.resultDigest() {
 						f.Status, f.Error, f.Attempt = "done", "", nil
 						result = s.persist(f)
 						return
@@ -243,7 +243,7 @@ func (s *Service) execute(f *File) (result error) {
 		if de != nil {
 			return importerr.Wrap(importerr.InvalidPath, de)
 		}
-		d, de := digestContext(s.contextFor(f), dst)
+		d, de := s.fileDigest(s.contextFor(f), dst)
 		if de == nil && d == f.resultDigest() {
 			f.Status = "done"
 			f.Attempt = nil
@@ -279,9 +279,9 @@ func (s *Service) execute(f *File) (result error) {
 		// A transformed destination journaled before a crash can be finalized only
 		// when both its identity and result digest still match our publication.
 		st, statErr := os.Lstat(dst)
-		sum, sumErr := digestContext(s.contextFor(f), dst)
+		sum, sumErr := s.fileDigest(s.contextFor(f), dst)
 		rel, _ := filepath.Rel(s.media, dst)
-		if f.OutputDigest == "" || statErr != nil || sumErr != nil || sum != f.OutputDigest || f.Attempt.Files[rel] != fileIdentity(st) {
+		if statErr != nil || sumErr != nil || sum != f.OutputDigest || f.Attempt.Files[rel] != fileIdentity(st) {
 			return importerr.New(importerr.Interrupted, "importação interrompida; tentativa cancelada")
 		}
 	}
@@ -293,7 +293,7 @@ func (s *Service) execute(f *File) (result error) {
 			return importerr.New(importerr.DestinationExists, "destino já existe")
 		}
 		f.OutputDigest = ""
-		f.Digest, e = digestContext(s.contextFor(f), src)
+		f.Digest, e = s.fileDigest(s.contextFor(f), src)
 		if e != nil {
 			return importerr.Wrap(importerr.DestinationStat, e)
 		}
@@ -311,7 +311,7 @@ func (s *Service) execute(f *File) (result error) {
 			return importerr.Wrap(importerr.InvalidPath, e)
 		}
 		// Hard links remain the fast path on compatible filesystems.
-		if e = s.publishWithDate(src, dst, f); e != nil {
+		if e = s.publish(src, dst, f); e != nil {
 			return importerr.Wrap(importerr.InvalidPath, e)
 		}
 		if e = syncDir(filepath.Dir(dst)); e != nil {
@@ -322,7 +322,7 @@ func (s *Service) execute(f *File) (result error) {
 		return importerr.Wrap(importerr.DirectorySync, e)
 	}
 	if _, err := os.Stat(src); os.IsNotExist(err) {
-		sum, err := digestContext(s.contextFor(f), dst)
+		sum, err := s.fileDigest(s.contextFor(f), dst)
 		if err != nil || sum != f.resultDigest() {
 			return importerr.New(importerr.RecoveryMismatch, "movimentação requer revisão; destino preservado")
 		}
@@ -331,21 +331,31 @@ func (s *Service) execute(f *File) (result error) {
 		f.Attempt = nil
 		return s.persist(f)
 	}
-	a, e := digestContext(s.contextFor(f), src)
-	if e != nil {
-		return importerr.Wrap(importerr.StatePersist, e)
+	srcInfo, srcErr := os.Stat(src)
+	dstInfo, dstErr := os.Stat(dst)
+	if srcErr == nil && (srcInfo.Size() != f.Size || !srcInfo.ModTime().Equal(f.Modified)) {
+		return importerr.New(importerr.SourceChanged, "origem mudou durante importação")
 	}
-	b, e := digestContext(s.contextFor(f), dst)
-	if e != nil {
-		return importerr.Wrap(importerr.StatePersist, e)
+	a, b := f.Digest, f.resultDigest()
+	if srcErr != nil || dstErr != nil || !os.SameFile(srcInfo, dstInfo) {
+		a, e = s.fileDigest(s.contextFor(f), src)
+		if e != nil {
+			return importerr.Wrap(importerr.StatePersist, e)
+		}
+		b, e = s.fileDigest(s.contextFor(f), dst)
+		if e != nil {
+			return importerr.Wrap(importerr.StatePersist, e)
+		}
 	}
 	if a != f.Digest || b != f.resultDigest() {
 		return importerr.New(importerr.ContentMismatch, "conteúdo mudou; origem preservada")
 	}
 	temp := filepath.Join(filepath.Dir(dst), ".takesort-"+f.ID)
-	if sum, err := digestContext(s.contextFor(f), temp); err == nil && sum == f.resultDigest() {
-		if err = os.Remove(temp); err != nil {
-			return importerr.Wrap(importerr.TemporaryRemove, err)
+	if _, statErr := os.Stat(temp); statErr == nil {
+		if sum, err := s.fileDigest(s.contextFor(f), temp); err == nil && sum == f.resultDigest() {
+			if err = os.Remove(temp); err != nil {
+				return importerr.Wrap(importerr.TemporaryRemove, err)
+			}
 		}
 	}
 	if e = s.contextFor(f).Err(); e != nil {
@@ -366,7 +376,7 @@ func (s *Service) execute(f *File) (result error) {
 func (s *Service) persist(f *File) (result error) {
 	// Catalog verification can read large files; keep it outside the queue mutex.
 	if f.Status == "done" && f.LayoutGroup != "" && f.Destination != "DELETE" {
-		if err := s.layout.Register(layout.Entry{ID: "web:" + f.ID, Group: f.LayoutGroup, Path: f.Destination, Kind: classifier.Classify(f.Path), Digest: f.resultDigest()}); err != nil {
+		if err := s.layout.RegisterVerified(layout.Entry{ID: "web:" + f.ID, Group: f.LayoutGroup, Path: f.Destination, Kind: classifier.Classify(f.Path), Size: f.Size, Modified: f.Modified.UnixNano(), Digest: f.resultDigest()}); err != nil {
 			return err
 		}
 	}
@@ -408,6 +418,12 @@ func (s *Service) persist(f *File) (result error) {
 }
 
 func (s *Service) work() error {
+	if worked, err := s.dateWork(); worked {
+		return err
+	}
+	if err := s.validateQueuedDates(); err != nil {
+		return err
+	}
 	// The mutex also serializes manual confirmation against deadline processing.
 	var next *File
 	for _, f := range s.state.Files {
@@ -443,7 +459,7 @@ func (s *Service) work() error {
 	}
 	ids := []string{}
 	for _, f := range s.state.Files {
-		if (!capturedate.Eligible(f.Path) || f.DateRead) && f.Status == "pending" && f.Kind != "unknown" && !f.Conflict && !s.now().Before(f.FirstSeen.Add(30*24*time.Hour)) {
+		if !f.ReviewRequired && (f.MetadataEdit == nil || f.MetadataEdit.Status != "error") && (!capturedate.Eligible(f.Path) || f.DateRead) && f.Status == "pending" && f.Kind != "unknown" && !f.Conflict && !s.now().Before(f.FirstSeen.Add(30*24*time.Hour)) {
 			ids = append(ids, f.ID)
 		}
 	}
@@ -462,6 +478,7 @@ func (s *Service) work() error {
 			f.ErrorDetails = p.ErrorDetails
 			continue
 		}
+		f.ConfirmedDate = f.Date
 		f.LayoutGroup = p.Group
 		f.LayoutProfile = p.Profile
 		f.Destination = p.Destination
@@ -494,11 +511,18 @@ func (s *Service) Run(ctx context.Context) {
 			return
 		}
 		s.mu.Lock()
-		e := s.scan()
+		var e error
+		if !s.hasQueuedWork() {
+			e = s.scan()
+		}
 		if e == nil {
 			e = s.work()
 		}
+		backlog := s.hasQueuedWork()
 		s.mu.Unlock()
+		if e == nil && backlog {
+			continue
+		}
 		if e != nil {
 			slog.Error("review queue", "error", fmt.Sprint(e))
 		}
@@ -508,4 +532,21 @@ func (s *Service) Run(ctx context.Context) {
 		case <-ticker.C:
 		}
 	}
+}
+
+func (s *Service) fileDigest(ctx context.Context, path string) (string, error) {
+	if s.hashFile != nil {
+		return s.hashFile(ctx, path)
+	}
+	return digestContext(ctx, path)
+}
+
+// Caller holds the queue lock. Drain ready work without a scan/debounce delay per file.
+func (s *Service) hasQueuedWork() bool {
+	for _, f := range s.state.Files {
+		if f.Status == "queued" || f.Status == "moving" || f.MetadataEdit != nil && (f.MetadataEdit.Status == "queued" || f.MetadataEdit.Status == "writing") {
+			return true
+		}
+	}
+	return false
 }

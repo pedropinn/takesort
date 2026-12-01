@@ -538,7 +538,7 @@ func TestIntegration_DeepDirectoryTreeCleanedAfterProcessing(t *testing.T) {
 
 // DJI filename date extraction integration tests
 
-func TestIntegration_DJIFilenameDateRoutedViaWatcherEvent(t *testing.T) {
+func TestIntegration_DJIModtimeRoutedViaWatcherEvent(t *testing.T) {
 	watchDir, mediaDir, conflictDir, errorsDir := setupDirs(t)
 	orch, fe := newIntegrationOrchestrator(watchDir, mediaDir, conflictDir, errorsDir)
 
@@ -561,9 +561,9 @@ func TestIntegration_DJIFilenameDateRoutedViaWatcherEvent(t *testing.T) {
 	require.NoError(t, err)
 
 	// File should be routed by filename date (2026-02-18), not ModTime (2026-03-22)
-	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-02-18", "DJI_20260218094732_0004_D.MP4"))
+	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-03-22", "DJI_20260218094732_0004_D.MP4"))
 	assert.NoFileExists(t, srcFile)
-	assert.NoFileExists(t, filepath.Join(mediaDir, "2026", "2026-03-22", "DJI_20260218094732_0004_D.MP4"))
+	assert.NoFileExists(t, filepath.Join(mediaDir, "2026", "2026-02-18", "DJI_20260218094732_0004_D.MP4"))
 }
 
 func TestIntegration_NonDJIFileFallbackToModTimeViaWatcherEvent(t *testing.T) {
@@ -615,11 +615,11 @@ func TestIntegration_DJINamedJPGRoutedByFilenameDateViaWatcherEvent(t *testing.T
 	require.NoError(t, err)
 
 	// JPG should be routed to photos/jpeg using filename date
-	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-02-18", "DJI_20260218094732_0004_D.JPG"))
+	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-03-22", "DJI_20260218094732_0004_D.JPG"))
 	assert.NoFileExists(t, srcFile)
 }
 
-func TestIntegration_DJINamedOrphanRoutedByFilenameDateOnStartup(t *testing.T) {
+func TestIntegration_DJINamedOrphanRoutedByModtimeOnStartup(t *testing.T) {
 	watchDir, mediaDir, conflictDir, errorsDir := setupDirs(t)
 
 	// Pre-populate watch dir with a DJI-named orphan file
@@ -643,6 +643,6 @@ func TestIntegration_DJINamedOrphanRoutedByFilenameDateOnStartup(t *testing.T) {
 	require.NoError(t, err)
 
 	// Orphan file should be routed by filename date (2026-02-18), not ModTime (2026-03-22)
-	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-02-18", "DJI_20260218094732_0004_D.MP4"))
+	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-03-22", "DJI_20260218094732_0004_D.MP4"))
 	assert.NoFileExists(t, orphanFile)
 }

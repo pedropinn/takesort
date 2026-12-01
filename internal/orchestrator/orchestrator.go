@@ -176,10 +176,8 @@ func (o *Orchestrator) ProcessFile(path string) (result error) {
 		fileDate = info.ModTime()
 		dateSource = "modtime"
 	}
-	if capturedate.Eligible(path) {
-		if info, e := os.Stat(path); e == nil {
-			fileDate, dateSource = capturedate.Resolve(context.Background(), path, info.ModTime())
-		}
+	if info, e := os.Stat(path); e == nil {
+		fileDate, dateSource = capturedate.Resolve(context.Background(), path, info.ModTime())
 	}
 	logger.Info(logmsg.FileDateResolved, "date", fileDate.Format("2006-01-02"), "source", dateSource)
 
@@ -228,28 +226,14 @@ func (o *Orchestrator) ProcessFile(path string) (result error) {
 	if err = catalog.BeginImport(path, &entry); err != nil {
 		return err
 	}
-	registered := false
 	defer func() {
-		if result == nil && !registered {
-			result = catalog.Register(entry)
+		if result == nil {
+			result = catalog.RegisterVerified(entry)
 		}
 		if result != nil {
 			result = errors.Join(result, catalog.Recover())
 		}
 	}()
-
-	if capturedate.Eligible(path) && dateSource == "filename" {
-		warning, err := capturedate.ImportRegistered(context.Background(), path, destFile, fileDate, func(sum string) error {
-			entry.Digest = sum
-			err := catalog.Register(entry)
-			registered = err == nil
-			return err
-		})
-		if warning != "" {
-			logger.Warn(warning)
-		}
-		return err
-	}
 
 	// 8-9. Move proxy
 	if ft == classifier.Proxy {

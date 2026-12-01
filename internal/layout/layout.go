@@ -400,7 +400,11 @@ func (s *Store) Apply(group string, p Profile, seeds []Entry) error {
 	}
 	return s.resume(&st)
 }
-func (s *Store) Register(e Entry) error {
+func (s *Store) Register(e Entry) error { return s.register(e, false) }
+
+// RegisterVerified accepts a digest already verified by the import publisher.
+func (s *Store) RegisterVerified(e Entry) error { return s.register(e, true) }
+func (s *Store) register(e Entry, verified bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st, err := s.load()
@@ -411,7 +415,10 @@ func (s *Store) Register(e Entry) error {
 	if err != nil {
 		return err
 	}
-	h, err := Hash(p)
+	h := e.Digest
+	if !verified || h == "" {
+		h, err = Hash(p)
+	}
 	if err != nil {
 		return importerr.Wrap(importerr.LayoutChanged, err)
 	}
@@ -421,6 +428,9 @@ func (s *Store) Register(e Entry) error {
 	info, err := os.Stat(p)
 	if err != nil {
 		return importerr.Wrap(importerr.LayoutChanged, err)
+	}
+	if verified && e.Modified != 0 && (e.Size != info.Size() || e.Modified != info.ModTime().UnixNano()) {
+		return importerr.New(importerr.LayoutChanged, "arquivo mudou após verificação")
 	}
 	e.Identity = identity(info)
 	e.Size = info.Size()
@@ -600,6 +610,8 @@ func (s *Store) BeginImport(src string, e *Entry) error {
 		return importerr.Wrap(importerr.HashRead, err)
 	}
 	e.Digest = sum
+	e.Size = info.Size()
+	e.Modified = info.ModTime().UnixNano()
 	st.Incoming = &incoming{Entry: *e, Source: rel, SourceDigest: sum, SourceIdentity: identity(info)}
 	return s.save(st)
 }

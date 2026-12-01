@@ -57,6 +57,7 @@ func FromName(path string) (time.Time, bool) {
 
 type Metadata struct {
 	Date     time.Time
+	Make     string
 	Model    string
 	FileType string
 }
@@ -64,7 +65,7 @@ type Metadata struct {
 func Inspect(ctx context.Context, path string) (Metadata, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	b, e := exec.CommandContext(ctx, "exiftool", "-j", "-G1", "-s", "-api", "QuickTimeUTC=1", "-DateTimeOriginal", "-CreateDate", "-CreationDate", "-OffsetTimeOriginal", "-FileType", "-Model", "-CameraModelName", path).Output()
+	b, e := exec.CommandContext(ctx, "exiftool", "-j", "-G1", "-s", "-api", "QuickTimeUTC=1", "-DateTimeOriginal", "-CreateDate", "-CreationDate", "-OffsetTimeOriginal", "-FileType", "-Make", "-Model", "-CameraModelName", path).Output()
 	if e != nil {
 		if ctx.Err() != nil {
 			e = ctx.Err()
@@ -78,6 +79,11 @@ func Inspect(ctx context.Context, path string) (Metadata, error) {
 	row := rows[0]
 	typ, _ := row["File:FileType"].(string)
 	result := Metadata{FileType: typ}
+	for key, value := range row {
+		if strings.HasSuffix(key, ":Make") {
+			result.Make, _ = value.(string)
+		}
+	}
 	for _, key := range []string{"IFD0:Model", "Model", "CameraModelName", "ExifIFD:CameraModelName", "XMP-tiff:Model"} {
 		if v, ok := row[key].(string); ok && strings.TrimSpace(v) != "" {
 			result.Model = strings.TrimSpace(v)
@@ -112,16 +118,28 @@ func Read(ctx context.Context, path string) (time.Time, string, error) {
 	m, err := Inspect(ctx, path)
 	return m.Date, m.FileType, err
 }
-func Resolve(ctx context.Context, path string, modified time.Time) (time.Time, string) {
-	if Eligible(path) {
-		if t, _, e := Read(ctx, path); e == nil && !t.IsZero() {
-			return t, "metadata"
-		}
+func IsDJI(path string, m Metadata) bool {
+	name := strings.ToUpper(filepath.Base(path))
+	return strings.Contains(strings.ToUpper(m.Make), "DJI") || strings.HasPrefix(strings.ToUpper(m.Model), "DJI") || strings.HasPrefix(name, "DJI_") || filename.MatchString(name) && strings.HasPrefix(name, "CAM_") || strings.EqualFold(filepath.Ext(path), ".osv")
+}
+func Resolved(path string, modified time.Time, m Metadata) (time.Time, string) {
+	if IsDJI(path, m) {
+		return modified.In(Location()).Truncate(time.Second), "modtime"
+	}
+	if !m.Date.IsZero() {
+		return m.Date, "metadata"
 	}
 	if t, ok := FromName(path); ok {
 		return t, "filename"
 	}
-	return modified, "modtime"
+	return modified.In(Location()), "modtime"
+}
+func Resolve(ctx context.Context, path string, modified time.Time) (time.Time, string) {
+	m := Metadata{}
+	if Eligible(path) {
+		m, _ = Inspect(ctx, path)
+	}
+	return Resolved(path, modified, m)
 }
 func Manual(day string, previous time.Time, path string) time.Time {
 	if previous.IsZero() {
@@ -136,13 +154,22 @@ func Manual(day string, previous time.Time, path string) time.Time {
 }
 
 // Write must only receive a private copy. In-place writing preserves journal identity.
-func Write(ctx context.Context, path string, date time.Time) error {
+func Write(ctx context.Context, path string, date time.Time) error { return write(ctx, path, "", date) }
+
+// WriteTo produces an independent edited output without changing the source.
+func WriteTo(ctx context.Context, path, output string, date time.Time) error {
+	return write(ctx, path, output, date)
+}
+func write(ctx context.Context, path, output string, date time.Time) error {
 	_, typ, e := Read(ctx, path)
 	if e != nil {
 		return importerr.Wrap(importerr.MetadataRead, e)
 	}
 	stamp := date.Format("2006:01:02 15:04:05")
 	args := []string{"-overwrite_original_in_place", "-P"}
+	if output != "" {
+		args = []string{"-P", "-o", output}
+	}
 	switch typ {
 	case "JPEG", "DNG", "ARW":
 		args = append(args, "-EXIF:DateTimeOriginal="+stamp, "-EXIF:CreateDate="+stamp, "-EXIF:OffsetTimeOriginal="+date.Format("-07:00"), "-XMP-exif:DateTimeOriginal="+date.Format("2006:01:02 15:04:05-07:00"), "-XMP-xmp:CreateDate="+date.Format("2006:01:02 15:04:05-07:00"))
@@ -158,6 +185,9 @@ func Write(ctx context.Context, path string, date time.Time) error {
 			e = ctx.Err()
 		}
 		return importerr.Wrap(importerr.MetadataWrite, fmt.Errorf("ExifTool: %s: %w", strings.TrimSpace(string(b)), e))
+	}
+	if output != "" {
+		path = output
 	}
 	got, _, e := Read(ctx, path)
 	if e != nil || got.IsZero() || !got.Equal(date) {

@@ -54,7 +54,7 @@ func TestRealJPEG(t *testing.T) {
 	}
 	ctx := context.Background()
 	stamp, source := Resolve(ctx, src, time.Now())
-	if source != "filename" {
+	if source != "modtime" {
 		t.Fatal(source)
 	}
 	original, _ := os.ReadFile(src)
@@ -193,5 +193,24 @@ func TestRealDNG(t *testing.T) {
 	after, _ := os.ReadFile(path)
 	if !bytes.Contains(after, []byte{17, 69, 131, 243}) {
 		t.Fatal("RAW strip changed")
+	}
+}
+
+func TestDJIModifiedDatePriority(t *testing.T) {
+	modified := time.Date(2026, 12, 2, 1, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name string
+		m    Metadata
+	}{
+		{"DJI_20200101000000_1.MP4", Metadata{}}, {"clip.MP4", Metadata{Make: "DJI", Date: time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)}},
+	} {
+		got, source := Resolved(c.name, modified, c.m)
+		if source != "modtime" || !got.Equal(modified) {
+			t.Fatal(got, source)
+		}
+	}
+	got, source := Resolved("sony.JPG", modified, Metadata{Date: modified.Add(-time.Hour)})
+	if source != "metadata" || !got.Equal(modified.Add(-time.Hour)) {
+		t.Fatal(got, source)
 	}
 }

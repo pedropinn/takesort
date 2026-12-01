@@ -2,6 +2,7 @@ package web
 
 import (
 	"fmt"
+	"github.com/pinn/takesort/internal/capturedate"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -27,7 +28,7 @@ func TestCAMDatesStayConsistentAcrossFormats(t *testing.T) {
 	}
 	for _, id := range ids {
 		f := s.state.Files[id]
-		if f.Date != "2026-11-19" || f.DateSource != dateFilename {
+		if f.Date != f.Modified.In(capturedate.Location()).Format("2006-01-02") || f.DateSource != dateModtime {
 			t.Fatal(f)
 		}
 	}
@@ -37,7 +38,7 @@ func TestCAMDatesStayConsistentAcrossFormats(t *testing.T) {
 			t.Fatal(e)
 		}
 		for _, item := range p {
-			if !strings.HasPrefix(item.Destination, "2026/2026-11-19/") {
+			if !strings.HasPrefix(item.Destination, "2026/") {
 				t.Fatal(item)
 			}
 		}
@@ -73,8 +74,8 @@ func TestLegacyDateMigrationPreservesProtectedRecords(t *testing.T) {
 		want := "2026-11-30"
 		source := dateLegacy
 		if status == "pending" || status == "error" || status == "unstable" {
-			want = "2026-11-19"
-			source = dateFilename
+			want = f.Modified.In(capturedate.Location()).Format("2006-01-02")
+			source = dateModtime
 		}
 		if f.Date != want || f.DateSource != source || f.Status != status || f.Destination != "saved/destination" || f.Digest != "saved digest" {
 			t.Fatal(status, f)
@@ -90,7 +91,7 @@ func TestLegacyDateMigrationPreservesProtectedRecords(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if reopened.state.Files[ids["pending"]].DateSource != dateFilename {
+	if reopened.state.Files[ids["pending"]].DateSource != dateModtime {
 		t.Fatal("migration not persisted")
 	}
 }
