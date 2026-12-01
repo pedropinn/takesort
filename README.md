@@ -1,295 +1,391 @@
 # TakeSort
 
-Uma maneira facil de organizar suas filmagens. Copie tudo para uma pasta e o TakeSort se encarrega de organizar os arquivos para voce.
+Organize fotos, vídeos, áudios e proxies por data, com revisão pela web ou importação automática em segundo plano.
 
-Monitora a pasta `/media/temp` e move cada arquivo para `/media/{YYYY}/{YYYY-MM-DD}/` conforme o tipo:
+| Modo | Como funciona | Entrada padrão | Destino padrão |
+|---|---|---|---|
+| **Web** | Permite revisar datas e câmeras, editar em lote e escolher a organização antes de importar. Arquivos reconhecidos ainda pendentes são importados automaticamente após 30 dias. | `/inbox` | `/media` |
+| **Automático** | Monitora a entrada e processa os arquivos assim que ficam estáveis, sem interface de revisão. | `/media/temp` | `/media` |
 
+As instruções abaixo descrevem o código atual do repositório. As imagens com tags `dev-*` e `web-dev-*` acompanham a branch `develop`; as tags estáveis acompanham `main`.
 
-| Extensao | Destino |
-|----------|---------|
-| `.mp4` | `{YYYY-MM-DD}/` |
-| `.jpg` | `{YYYY-MM-DD}/photos/jpeg/` |
-| `.dng` | `{YYYY-MM-DD}/photos/raw/` |
-| `.wav` | `{YYYY-MM-DD}/audio/` |
-| `.lrf`, `.lrv` | `{YYYY-MM-DD}/videos/proxy/` |
-| `.thm`, `.srt` | Deletado |
+## Início rápido: interface web
 
-## Docker Compose
+### Compilar e rodar com Docker Compose
+
+Requer Docker com o plugin Compose. Na raiz do repositório:
+
+```sh
+git clone https://github.com/pedropinn/takesort.git
+cd takesort
+git switch develop
+mkdir -p inbox data state
+docker compose -f docker-compose.web.yml up -d --build
+```
+
+Abra **http://localhost:8080**. Copie os arquivos para `./inbox`, preferencialmente em uma subpasta por cartão. A descoberta é recursiva e aguarda estabilidade de tamanho e data de modificação.
+
+O [Compose web](docker-compose.web.yml) compila o target `web` do Dockerfile e usa estes diretórios:
+
+| No host | No container | Conteúdo |
+|---|---|---|
+| `./inbox` | `/inbox` | Arquivos aguardando revisão/importação |
+| `./data` | `/media` | Arquivos organizados |
+| `./state` | `/state` | Fila persistente, correções, associações, histórico e cache |
+
+Entrada, destino e estado precisam ser diretórios separados, sem sobreposição. Mantenha o estado persistente e com backup. Não execute duas instâncias sobre esses mesmos diretórios, nem o automático sobre a entrada da web.
+
+```sh
+# Acompanhar logs
+docker compose -f docker-compose.web.yml logs -f takesort-web
+
+# Parar sem remover o container
+docker compose -f docker-compose.web.yml stop
+
+# Retomar
+docker compose -f docker-compose.web.yml start
+
+# Atualizar o código e reconstruir a imagem local
+git pull --ff-only
+docker compose -f docker-compose.web.yml up -d --build
+
+# Encerrar e remover os containers; os diretórios montados permanecem
+docker compose -f docker-compose.web.yml down
+```
+
+Faça atualizações/reinícios quando não houver importação ativa. Os exemplos de atualização por build usam o código do checkout local.
+
+### Usar uma imagem publicada
+
+Para rodar sem clonar ou compilar, salve este exemplo como `compose.web.yaml` em uma pasta própria:
+
+```yaml
+services:
+  takesort-web:
+    image: pedropinn/takesort:web-dev-latest
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./inbox:/inbox
+      - ./data:/media
+      - ./state:/state
+    environment:
+      TZ: America/Sao_Paulo
+      TAKESORT_WATCH_DIR: /inbox
+      TAKESORT_MEDIA_DIR: /media
+      TAKESORT_STATE_DIR: /state
+    restart: unless-stopped
+```
+
+```sh
+mkdir -p inbox data state
+docker compose -f compose.web.yaml pull
+docker compose -f compose.web.yaml up -d
+
+# Atualizar para a imagem publicada mais recente
+docker compose -f compose.web.yaml pull
+docker compose -f compose.web.yaml up -d
+```
+
+O exemplo usa a versão de desenvolvimento, com as funcionalidades atuais da `develop`. Para a linha estável, troque a tag por `web-latest` ou por uma versão `web-vX.Y.Z` disponível.
+
+O UID/GID do processo precisa de acesso de leitura e escrita aos três diretórios. Para executar com um usuário específico, adicione, por exemplo, `user: "1000:1000"` ao serviço e ajuste a propriedade dos diretórios para o usuário escolhido.
+
+A interface não tem login. Use na rede local; para acesso externo, proteja com VPN ou um proxy autenticado.
+
+## Usando a web
+
+### Seleção e edição em lote
+
+Os dias começam recolhidos. Selecione arquivos, grupos, dias ou **Selecionar todos**. A seleção é individual por arquivo, mesmo quando RAW/JPG compartilham miniatura ou arquivos associados compartilham câmera.
+
+Em **Editar**, é possível alterar a data, a câmera ou ambas para fotos, vídeos e proxies selecionados. Áudios e outros tipos não são alterados pelo editor.
+
+- A câmera aparece preenchida quando é comum à seleção. Com câmeras diferentes, deixar o campo sem editar preserva os valores individuais.
+- Informar uma câmera cria uma atribuição manual; apagar o campo restaura a identificação automática. A atribuição manual tem prioridade.
+- Apenas campos editados são aplicados. Alterar somente a câmera preserva as datas.
+- Salvar desmarca os arquivos e dias selecionados. Cancelar ou falhar no salvamento mantém a seleção.
+- A data corrigida reorganiza os grupos e destinos previstos; sua escrita nos metadados do arquivo ocorre na importação. A edição de câmera altera a associação na fila, sem regravar o modelo da câmera no original.
+
+### Importar default
+
+**Importar default** abre descrições opcionais por dia. **Avançar** mostra a árvore de destinos e **Voltar** permite revisar os textos. Uma descrição como `trilha guararema` produz `2026/2026-11-17 trilha guararema/`; vazia, mantém `2026/2026-11-17/`.
+
+Esse modo usa a estrutura do automático, descrita na tabela de formatos abaixo, mantendo os dias separados. Importa somente os arquivos selecionados. As opções do modal custom não alteram esse rascunho.
+
+### Importar custom
+
+**Importar custom** permite combinar três opções, inicialmente desmarcadas:
+
+- **Juntar dias na mesma pasta:** usa a menor data da seleção e uma descrição opcional para a pasta principal.
+- **Subpastas com dias exatos:** dentro da pasta conjunta, cria uma subpasta `MM-DD` por dia.
+- **Separar por câmera:** acrescenta a câmera antes das pastas de tipo.
+
+O custom sempre separa os formatos: vídeos em `videos`, JPEGs em `photos`, RAWs em `photos/raw`, áudios em `audio` e proxies em `videos/proxy`. Sem juntar dias, cada dia pode ter sua descrição. Quando a câmera não foi identificada, a separação usa `não identificada`.
+
+Exemplo com todas as opções:
+
+```text
+2026/
+└── 2026-05-31 viagem/
+    └── 05-31/
+        └── DJI 360/
+            ├── videos/
+            │   └── proxy/
+            ├── photos/
+            │   └── raw/
+            └── audio/
+```
+
+Datas de anos diferentes que produzam a mesma subpasta `MM-DD` exigem importações separadas. Revise a árvore antes de **Confirmar importação**; alterações nas opções exigem nova revisão. Fechar ou cancelar o modal mantém a seleção. As regras de destino se aplicam a novas importações, sem migrar arquivos já importados ou destinos já confirmados na fila.
+
+### Datas e câmeras
+
+Para fotos, vídeos e proxies reconhecidos, a data segue esta prioridade:
+
+1. Correção manual na web.
+2. Metadados válidos de captura.
+3. Nome DJI/CAM com data e hora reconhecidas.
+4. Data de modificação do arquivo.
+
+O automático usa as mesmas fontes, sem a etapa de correção manual. Áudios mantêm a resolução pelo nome reconhecido e, na ausência dele, pela modificação. A data da seleção é conferida antes da revisão dos destinos.
+
+A correção manual do dia preserva o horário conhecido; quando necessário usa o horário do nome DJI/CAM ou `00:00:00`. Correções manuais sobrevivem a atualizações e reinícios. Offsets explícitos são respeitados; horários sem fuso usam `TZ`, com fallback `America/Sao_Paulo`. Os campos QuickTime de criação são escritos em UTC.
+
+A câmera prioriza atribuição manual, metadados, associação por mesmo nome-base na mesma pasta e regras de nome/extensão. Modelos divergentes nos arquivos associados sinalizam conflito. Um `.ARW` sem modelo identificado pode indicar apenas `Sony`.
+
+Arquivos `.OSV` e nomes `CAM_<14 dígitos>_<sequência>_D` com extensões JPG, LRF, WAV ou OSV podem identificar `DJI 360`. Nesse contexto, o modelo `OQ001` também é exibido como `DJI 360`. O valor bruto continua preservado; um LRF isolado de outra câmera não recebe essa identificação só pela extensão.
+
+### Miniaturas e conferência de metadados
+
+Miniaturas são preparadas no servidor ao descobrir arquivos estáveis, mesmo sem navegador aberto. Ao abrir a página, o navegador carrega as imagens inclusive dos dias recolhidos, com até seis downloads simultâneos e prioridade para dias expandidos. O servidor permite até duas gerações simultâneas. Novas gerações antecipadas pausam durante importações; miniaturas já prontas continuam disponíveis.
+
+RAW e JPG com o mesmo nome-base na mesma pasta compartilham a miniatura do JPG, o cache e um único download, mantendo cartões separados. Extensões são comparadas sem distinguir maiúsculas de minúsculas. Se o JPG estiver ausente, instável ou ilegível, o RAW pode fornecer sua própria miniatura. Todas cabem em 480×320, preservando proporção e orientação. Para vídeos, um proxy de mesmo nome pode fornecer o frame. Não há transcodificação dos originais nem player esférico; alguns formatos podem ficar sem preview.
+
+Câmera e data são conferidas em um worker separado, dos dias mais antigos para os mais recentes, com desempate pelo caminho. Cada dia mostra círculos de progresso e contadores **Metadados X/Total** e **Imagens X/Total**. Cada contador desaparece assim que sua etapa termina; avisos de falha permanecem. Uma miniatura compartilhada pronta conclui os dois cartões RAW/JPG.
+
+A leitura usa uma chamada ao ExifTool por tentativa. Erros técnicos têm uma nova tentativa após dois segundos; depois ficam indisponíveis com diagnóstico. A ausência de uma tag em uma leitura válida não causa nova tentativa. Uma câmera conhecida permanece visível durante a releitura.
+
+O cache em disco fica em `/state/previews`, com limite padrão de 512 MiB. Quando é necessário liberar espaço, versões sem referência atual têm prioridade de remoção, seguidas das menos usadas. URLs versionadas permitem cache privado no navegador. Resultados sem miniatura são memorizados por 15 minutos.
+
+### Atualizar arquivos
+
+| Opção | Efeito |
+|---|---|
+| **Atualizar novos arquivos** | Descobre arquivos e preserva metadados e miniaturas existentes. |
+| **Atualizar só metadados** | Relê câmera e data, preservando miniaturas e correções manuais. |
+| **Atualizar tudo** | Descobre arquivos, relê metadados e invalida miniaturas para regeneração. |
+
+A descoberta também ocorre em segundo plano. Atualizar preserva importações em andamento e registros concluídos. **Atualizar tudo** invalida versões; não equivale a apagar todo o estado persistente.
+
+### Progresso, falhas e notificações
+
+Durante uma importação, o painel mostra arquivos concluídos e falhas, a etapa do arquivo atual e uma barra global com **GB concluídos / GB totais**. O volume restante inclui os arquivos com falha. **Detalhes** expande a tabela de totais. Tamanhos comuns usam MB abaixo de 1024 MB e GB a partir desse limite; a barra global usa sempre GB.
+
+O botão **ⓘ** ao lado das falhas abre o nome/caminho, código, descrição e detalhe técnico dos erros. Feche por clique externo, Escape ou **Fechar**. O diagnóstico e o resultado da importação persistem após reinícios.
+
+O sininho reúne os últimos 200 avisos de metadados, com contador de não lidas e **Marcar todas como lidas**. Se a gravação de metadados falhar, mas os bytes originais forem importados, o resultado é um aviso, não uma falha de importação. O automático registra esses avisos no log.
+
+O progresso usa SSE, com mudanças enviadas no máximo uma vez por segundo e heartbeat de 15 segundos. Abas ocultas desconectam. A lista acompanha mudanças persistidas, com intervalo mínimo de dois segundos e atualização adiada durante edição/modal. Cópias e hashes intermediários não duplicam o volume concluído.
+
+Quando não há arquivos pendentes, a área principal mostra **Sem arquivos pendentes.**. Falhas temporárias de carregamento são sinalizadas e repetidas com espera progressiva.
+
+### Importação por prazo
+
+Na web, cada arquivo tem um prazo de **30 dias desde a primeira detecção estável**, persistido em `/state`. Arquivos preexistentes começam a contar no primeiro uso. O prazo não é a idade da foto e não é reiniciado por F5.
+
+Após o vencimento, arquivos reconhecidos e elegíveis usam a estrutura default, sem descrições ou opções custom não confirmadas. A importação aguarda a leitura da data; conflitos e falhas ficam para revisão. Formatos desconhecidos e arquivos/diretórios ocultos são preservados pela web. `.THM` e `.SRT` são excluídos ao serem processados pela importação.
+
+## Formatos e organização das pastas
+
+As extensões são reconhecidas sem distinguir maiúsculas de minúsculas. A raiz abaixo de `/media` é sempre `YYYY/YYYY-MM-DD`, acrescida da descrição quando escolhida na web.
+
+| Extensões | Default / automático | Custom, antes de juntar dias ou separar câmeras |
+|---|---|---|
+| `.mp4`, `.osv` | Diretamente na pasta do dia | `videos/` |
+| `.jpg`, `.jpeg` | `photos/jpeg/` | `photos/` |
+| `.dng`, `.arw` | `photos/raw/` | `photos/raw/` |
+| `.wav` | `audio/` | `audio/` |
+| `.lrf`, `.lrv` | `videos/proxy/` | `videos/proxy/` |
+| `.thm`, `.srt` | Excluídos ao processar | Excluídos ao processar |
+
+Proxies mantêm o nome-base e recebem a extensão `.mp4`; não há conversão de vídeo. Ler/gravar um contêiner MOV compatível via ExifTool não significa que a extensão `.mov` seja reconhecida para importação: formatos fora da tabela são desconhecidos.
+
+## Gravação de metadados e segurança da importação web
+
+A edição manual de data é aplicada aos campos de captura compatíveis durante a importação. Quando a data vem do nome, a importação preenche campos de captura ausentes. Datas derivadas apenas da modificação não são gravadas.
+
+JPEG, DNG, ARW e contêineres MP4/MOV compatíveis usam ExifTool. OSV/LRF/LRV dependem do formato real detectado, não apenas da extensão. Não são criados sidecars. A escrita usa uma cópia independente e verificada, mesmo no mesmo filesystem: reserve espaço para essa cópia.
+
+Na web, a publicação de bytes sem edição pode aproveitar hard link ou renomeação sem sobrescrita no mesmo filesystem. Entre volumes, usa cópia temporária. Há verificação SHA-256 e a origem só é removida após a publicação verificada. Os hashes de origem e resultado são distintos quando há edição de metadados.
+
+Se o formato não aceitar a escrita ou o ExifTool falhar, a cópia alterada é descartada e os bytes originais são importados com aviso. Falhas de cópia, publicação ou verificação preservam a origem para revisão. Destinos preexistentes não são sobrescritos.
+
+O estado registra as tentativas e os temporários `.takesort-<id>` para recuperação após reiniciar. A limpeza valida a identidade dos arquivos criados; arquivos preexistentes não são removidos. Se a origem já tiver sido removida e o destino estiver verificado, a recuperação preserva o resultado. Mantenha `/state` com backup; não apague `state.json` para limpar miniaturas.
+
+## Modo automático
+
+O automático não tem página web nem fila de revisão de 30 dias: ele processa arquivos novos e preexistentes após a estabilidade.
+
+**Atenção ao conteúdo da entrada:** nesse modo, arquivos de extensão desconhecida são excluídos e diretórios ocultos são removidos. `.THM` e `.SRT` também são excluídos. Arquivos vazios ou sem extensão são encaminhados para `conflicts/errors`, e colisões de destino para `conflicts`, dentro da entrada. Links simbólicos não são seguidos para importar. Esse tratamento difere da preservação feita pela web.
+
+### Compilar e rodar com o Compose do repositório
+
+```sh
+mkdir -p data/temp
+docker compose -f docker-compose.yml up -d --build
+```
+
+Copie os arquivos para `./data/temp`; o destino é `./data`. O [Compose automático](docker-compose.yml) usa o target final `automatic` do Dockerfile. Não use essa entrada para os mesmos arquivos que estiverem sendo revisados na web.
+
+```sh
+docker compose -f docker-compose.yml logs -f takesort
+docker compose -f docker-compose.yml stop
+docker compose -f docker-compose.yml start
+
+# Atualizar após obter o código desejado
+git pull --ff-only
+docker compose -f docker-compose.yml up -d --build
+```
+
+### Usar uma imagem publicada
+
+Salve como `compose.automatic.yaml` em uma pasta própria:
+
 ```yaml
 services:
   takesort:
     image: pedropinn/takesort:latest
-    user: "3000:3000"
     volumes:
-      - /mnt/hdd/media/videos:/media
+      - ./data:/media
     environment:
-      - TAKESORT_DEBOUNCE_INTERVAL=2s
-      - TAKESORT_LOG_LEVEL=info
+      TZ: America/Sao_Paulo
+      TAKESORT_DEBOUNCE_INTERVAL: 2s
+      TAKESORT_LOG_LEVEL: info
     restart: unless-stopped
 ```
 
-## Configuracao
-
-| Variavel | Default | Descricao |
-|----------|---------|-----------|
-| `TAKESORT_WATCH_DIR` | `/media/temp` | Pasta monitorada para novos arquivos |
-| `TAKESORT_MEDIA_DIR` | `/media` | Pasta raiz para arquivos organizados |
-| `TAKESORT_DEBOUNCE_INTERVAL` | `2s` | Tempo entre verificacoes de estabilidade do arquivo |
-| `TAKESORT_LOG_LEVEL` | `info` | Nivel de log (debug, info, warn, error) |
-
-Para melhor performance, monte watch e media no mesmo volume/filesystem para que `os.Rename` funcione sem copiar bytes.
-
-## Importação assistida pela web
-
-A variante web recebe arquivos em `/inbox`, aguarda revisão e move os selecionados
-para `/media`. Entrada, destino e estado devem ser diretórios separados, sem
-sobreposição. A imagem automática continua usando `/media/temp` como antes.
-As duas variantes agora reconhecem RAW Sony `.ARW` e vídeo DJI 360 `.OSV`.
-
 ```sh
-docker compose -f docker-compose.web.yml up -d --build
+mkdir -p data/temp
+docker compose -f compose.automatic.yaml pull
+docker compose -f compose.automatic.yaml up -d
 ```
 
-Abra `http://localhost:8080`. Copie os cartões para `./inbox`, de preferência em
-uma pasta por cartão. A descoberta espera a estabilidade do tamanho/data antes
-de disponibilizar os arquivos. Selecione arquivos ou grupos, confira câmera/data,
-escolha a organização e revise os destinos antes de confirmar.
+Para acompanhar `develop`, use `dev-latest`. Para atualizar a imagem publicada, repita `pull` e `up -d` com esse mesmo arquivo Compose.
 
-A descrição é opcional e pertence ao dia: `trilha guararema` cria
-`2026/2026-04-04 trilha guararema/`. Vazia, mantém `2026/2026-04-04/`.
-As opções de organização acrescentam tipo e/ou câmera abaixo dessa pasta.
-Vídeos e fotos associados continuam sendo arquivos selecionáveis individualmente.
+## Execução local sem Docker
 
-A câmera vem primeiro dos metadados (ExifTool), depois de arquivos associados e
-por último de regras de extensão. ARW identifica a fabricante Sony, não o modelo.
-Arquivos com mesmo nome-base e extensões diferentes na mesma pasta compartilham
-identificação quando ela falta; modelos divergentes são sinalizados. Também é
-possível atribuir uma câmera manualmente pelo botão **Editar**. Uma atribuição
-manual vazia restaura a identificação automática. A correção manual tem prioridade.
+Requer **Go 1.25.6 ou superior**, conforme [go.mod](go.mod), ExifTool no `PATH` para metadados e FFmpeg no `PATH` para gerar miniaturas na web. Instale essas ferramentas pelo gerenciador de pacotes do seu sistema. As duas imagens Docker já incluem ExifTool e dados de fuso horário; a imagem web inclui também FFmpeg.
 
-Cada arquivo tem 30 dias desde sua primeira detecção estável, persistidos em
-`/state`. Arquivos preexistentes começam esse prazo no primeiro uso. Ao vencer,
-a importação usa o padrão automático original, ignorando descrições e layouts
-não confirmados. `.THM` e `.SRT` são excluídos; formatos desconhecidos e arquivos
-ocultos são preservados. Conflitos e falhas permanecem para revisão, sem sobrescrita.
+Na raiz do repositório, compile o binário desejado:
 
-Mantenha `/state` persistente e com backup: contém a fila, associações e registro
-de movimentações para recuperação após reinícios. O diretório precisa ser gravável
-pelo UID/GID do container, assim como entrada e destino. Não execute duas instâncias
-sobre os mesmos diretórios nem a imagem automática sobre a entrada web.
-No mesmo volume, a publicação usa hard link sem copiar o conteúdo. Entre volumes,
-a execução copia para temporário. Volumes sem suporte a hard links usam renomeação
-sem sobrescrita; se indisponível, criação exclusiva e cópia verificada do destino.
-Em ambos os casos verifica SHA-256 e só remove
-a origem após publicar o destino sem sobrescrita. Entre volumes é necessário
-espaço para a cópia; a verificação faz leitura dos arquivos.
+```sh
+mkdir -p bin
+go build -o bin/takesort-web ./cmd/takesort-web/
+go build -o bin/takesort ./cmd/takesort/
+```
 
-Miniaturas são preparadas em segundo plano ao descobrir arquivos estáveis, mesmo
-com os dias recolhidos ou o navegador fechado. Até duas gerações simultâneas atendem também
-solicitações visíveis, que têm prioridade na fila. O preparo antecipado pausa
-durante importações e ao atingir o orçamento de cache, evitando regeneração contínua.
-As miniaturas são mantidas em cache persistente
-em /state/previews. O limite padrão é 512 MiB, configurável por
-TAKESORT_PREVIEW_CACHE_BYTES. Ao atingir o limite, somente as menos usadas são
-removidas, sem esvaziar todo o cache.
-Proxies de mesmo nome e JPEGs incorporados em RAW são aproveitados quando disponíveis.
-Nem todo formato OSV/RAW pode ter miniatura; isso não impede organizar o original.
-Não há transcodificação dos originais nem player esférico.
+Web, com diretórios locais separados:
 
-A interface é destinada à rede local, sem login. Para acesso externo, proteja-a
-com VPN ou proxy autenticado. Não publique a porta diretamente na internet.
+```sh
+mkdir -p inbox data state
+TZ=America/Sao_Paulo \
+TAKESORT_WATCH_DIR=./inbox \
+TAKESORT_MEDIA_DIR=./data \
+TAKESORT_STATE_DIR=./state \
+TAKESORT_HTTP_ADDR=:8080 \
+./bin/takesort-web
+```
 
-| Variável web | Padrão | Uso |
+Automático, em diretórios próprios:
+
+```sh
+mkdir -p automatic-data/temp
+TZ=America/Sao_Paulo \
+TAKESORT_WATCH_DIR=./automatic-data/temp \
+TAKESORT_MEDIA_DIR=./automatic-data \
+./bin/takesort
+```
+
+Os comandos acima usam sintaxe de shell POSIX. Encerre com `Ctrl+C` para sinalizar o processo. Sem variáveis explícitas, os binários usam os caminhos absolutos da tabela de configuração.
+
+## Configuração
+
+| Variável | Web | Automático | Uso |
+|---|---|---|---|
+| `TAKESORT_WATCH_DIR` | `/inbox` | `/media/temp` | Entrada monitorada |
+| `TAKESORT_MEDIA_DIR` | `/media` | `/media` | Raiz dos arquivos organizados |
+| `TAKESORT_STATE_DIR` | `/state` | Não se aplica | Estado persistente e cache web |
+| `TAKESORT_HTTP_ADDR` | `:8080` | Não se aplica | Endereço de escuta HTTP |
+| `TAKESORT_DEBOUNCE_INTERVAL` | `2s` | `2s` | Intervalo entre verificações; duração positiva |
+| `TAKESORT_DEBOUNCE_CHECKS` | `5` | `5` | Verificações de estabilidade; inteiro ≥ 1 |
+| `TAKESORT_PREVIEW_CACHE_BYTES` | `536870912` (512 MiB) | Não se aplica | Limite do cache; inteiro positivo em bytes |
+| `TAKESORT_LOG_LEVEL` | Não controla o logger web atual | `info` | Nível do automático: `debug`, `info`, `warn`, `error` |
+| `TZ` | Fallback das datas: `America/Sao_Paulo` | Fallback das datas: `America/Sao_Paulo` | Fuso para horários de captura sem offset; os exemplos Compose definem `America/Sao_Paulo` |
+
+O carregador compartilhado também valida `TAKESORT_LOG_LEVEL` na web, embora o processo web não aplique esse nível ao logger. `TZ` não substitui offsets explícitos dos arquivos. O prazo de 30 dias da web é fixo; não existe variável para desativá-lo.
+
+Para reduzir cópias de bytes, mantenha entrada e destino no mesmo filesystem. A escrita de metadados e a importação entre volumes ainda exigem espaço temporário; a verificação de integridade também lê os arquivos.
+
+## Desenvolvimento e validação
+
+```sh
+go test ./...
+go vet ./...
+golangci-lint run ./...
+```
+
+O CI usa `golangci-lint v2.11.3`. Instale ExifTool e FFmpeg para exercitar os testes que dependem dessas ferramentas; testes com dependência ausente podem ser pulados.
+
+Comandos disponíveis no [Makefile](Makefile):
+
+| Comando | Efeito |
+|---|---|
+| `make build` | Compila somente `bin/takesort` (automático) |
+| `make run` | Compila e executa o automático, respeitando as variáveis de ambiente |
+| `make test` | Executa `go test ./... -v` |
+| `make lint` | Executa `golangci-lint run ./...` |
+| `make clean` | Remove `bin/` |
+| `make docker-build` | Constrói a imagem local `takesort` do automático |
+| `make docker-up`, `make docker-down`, `make docker-logs` | Operam o Compose automático |
+| `make docker-push DOCKERHUB_USERNAME=usuario` | Constrói e publica a imagem automática `usuario/takesort:latest` |
+| `make release VERSION=vX.Y.Z` | Cria e envia uma tag Git; veja a política de publicação abaixo |
+
+Para construir somente a imagem web local:
+
+```sh
+docker build --target web -t takesort:web-local .
+```
+
+### Imagens e publicação
+
+Os workflows [CI](.github/workflows/ci.yml) e [Release](.github/workflows/release.yml) são a fonte das verificações e da publicação. Em pushes para `main` e `develop`, Release executa testes e publica imagens `linux/amd64` e `linux/arm64` em `pedropinn/takesort`, conforme a conta Docker Hub configurada no workflow.
+
+| Branch | Automático | Web |
 |---|---|---|
-| `TAKESORT_WATCH_DIR` | `/inbox` | Entrada para revisão |
-| `TAKESORT_MEDIA_DIR` | `/media` | Destino organizado |
-| `TAKESORT_STATE_DIR` | `/state` | Fila persistente e cache |
-| `TAKESORT_HTTP_ADDR` | `:8080` | Endereço HTTP |
+| `main` | `latest`, `vX.Y.Z`, `vX.Y` | `web-latest`, `web-vX.Y.Z`, `web-vX.Y` |
+| `develop` | `dev-latest`, `dev-<sha>` | `web-dev-latest`, `web-dev-<sha>` |
 
-As variáveis de debounce existentes também se aplicam à entrada web.
-As imagens web incluem ExifTool e FFmpeg; a automática continua mínima.
-Tags web: `web-latest`, `web-vX.Y.Z`, `web-vX.Y` na main;
-`web-dev-latest` e `web-dev-<sha>` na develop. Ambas suportam amd64/arm64.
+Na `main`, o workflow incrementa o patch e cria a tag Git. O comando `make release` apenas cria/envia uma tag: o workflow atual é disparado por pushes nas branches, não por tags isoladas. As tags de desenvolvimento usam os sete primeiros caracteres do commit; as tags por versão/commit estão sujeitas à limpeza de imagens antigas configurada no workflow.
 
-Os proxies `.LRF`/`.LRV` mantêm o nome-base e recebem a extensão `.mp4`.
-Arquivos `.OSV` e nomes `CAM_<14 dígitos>_<sequência>_D` com extensão JPG, LRF,
-WAV ou OSV identificam `DJI 360` quando não há metadados ou atribuição manual.
-Os arquivos associados também recebem essa identificação; LRF isolado de outra
-câmera não é considerado DJI 360 só pela extensão.
-Nesses arquivos CAM/OSV, o código de modelo `OQ001` (sem distinção de
-maiúsculas/minúsculas) é exibido como `DJI 360` e usado nas associações e destinos.
-O campo `model` da API e os metadados originais preservam o código bruto.
-Outros modelos obtidos por metadados e câmeras atribuídas manualmente mantêm
-sua prioridade. As identificações pendentes, inclusive associações em cache,
-são recalculadas ao iniciar e ao Atualizar; arquivos já importados não são alterados.
+## Referência da API web
 
-Temporários `.takesort-<id>` representam cópias ainda não finalizadas. Falhas e
-cancelamentos desfazem os arquivos criados pela tentativa, após validar o original.
-A identidade dos arquivos é registrada no estado para recuperação após reiniciar.
-Destinos preexistentes nunca são removidos. Se a limpeza falhar ou a identidade
-divergir, o erro informa o caminho preservado para revisão. A tentativa fica com
-erro, sem repetição automática. Se a origem já tiver sido removida, o destino
-verificado é preservado e a importação é concluída. Registros antigos sem esse
-jornal exigem verificação antes de limpar resíduos.
+A interface e a API compartilham o mesmo servidor, sem autenticação própria.
 
-O botão **Atualizar arquivos** abre três opções: **Atualizar novos arquivos**
-(descoberta, preservando o cache existente), **Atualizar só metadados** (câmera e
-data, preservando previews e correções manuais) e **Atualizar tudo** (descoberta,
-metadados e invalidação dos previews, preparados novamente em segundo plano). A API aceita
-POST /api/refresh com mode new, metadata ou all; sem modo, equivale a all.
-Importações em andamento e arquivos concluídos são preservados.
+| Método e rota | Uso |
+|---|---|
+| `GET /api/files` | Estado da fila, arquivos, opções e notificações |
+| `POST /api/update` | Atualizar data e/ou atribuição de câmera da seleção |
+| `POST /api/plan` | Conferir datas e planejar os destinos |
+| `POST /api/import` | Confirmar e enfileirar a importação revisada |
+| `POST /api/refresh` | Atualizar usando `{"mode":"new"}`, `{"mode":"metadata"}` ou `{"mode":"all"}`; sem modo, usa `all` |
+| `GET /api/preview/{id}` | Miniatura; a interface usa `?v=<previewKey>` para cache versionado |
+| `GET /api/import-progress` | Snapshot do progresso |
+| `GET /api/import-progress/events` | Eventos SSE de progresso |
+| `GET /api/import-progress/failures` | Arquivos e diagnósticos das falhas |
+| `POST /api/import-progress/dismiss` | Fechar o resultado de uma importação encerrada |
+| `GET /api/import-error-codes` | Catálogo de códigos, nomes e descrições dos erros |
+| `GET /api/notifications` | Avisos persistidos |
+| `POST /api/notifications/read` | Marcar os avisos como lidos |
 
-Câmera e data são lidas numa chamada ao ExifTool por tentativa, fora do bloqueio
-da fila, num worker independente das miniaturas e da importação. A conferência
-segue a data mais antiga primeiro e desempata pelo caminho. Cada cabeçalho de dia
-mostra **Conferindo metadados**, um círculo de progresso e o contador de concluídos
-sobre o total daquele dia, atualizados pelo SSE existente. Ao abrir a página,
-o navegador carrega também todas as miniaturas, com seis requisições simultâneas,
-sem depender da expansão dos dias. Cada dia mantém contadores separados de
-**Metadados X/Total** e **Imagens X/Total**; cada contador desaparece assim que
-sua própria etapa termina, sem esperar a outra. Avisos de falhas permanecem visíveis. Datas corrigidas redistribuem os totais entre os dias.
-Erros técnicos são repetidos uma vez após
-2 segundos; depois o resultado fica indisponível com diagnóstico tipado. Ausência
-de uma tag numa leitura válida não causa repetição. O estado e as tentativas
-sobrevivem a F5/reinícios; atualizar metadados reinicia resultados concluídos.
-Uma câmera já conhecida é mantida visível durante a releitura.
-
-O navegador baixa previews ao abrir a página, inclusive nos dias recolhidos;
-o servidor também prepara o cache sem depender dessa expansão.
-URLs versionadas por original, proxy e geração aceitam cache privado do navegador.
-O cache em disco serve acessos repetidos sem executar ExifTool/FFmpeg. Resultados
-indisponíveis ficam memorizados por 15 minutos; Atualizar tudo permite tentar
-novamente. Escritas são temporárias e revalidadas antes de publicação.
-
-## Importar custom
-
-Selecione os arquivos, grupos ou dias pelos checkboxes da página e abra
-**Importar custom**, no canto direito da navbar. O modal permite:
-
-- Juntar dias numa pasta com a menor data da seleção e uma descrição opcional.
-- Criar subpastas `MM-DD` quando os dias estiverem juntos.
-- Separar por câmera, antes das pastas de tipo.
-
-As três opções começam desmarcadas. A importação customizada sempre separa os
-formatos em `videos`, `photos`, `audio` e `videos/proxy`; JPEGs ficam diretamente em
-`photos` e RAWs (`.ARW` e `.DNG`) em `photos/raw`.
-Exemplo com todas as opções: `2026/2026-05-31 xpto/05-31/DJI 360/photos/raw/`.
-Essa separação vale para novas importações custom; arquivos já importados e
-destinos já confirmados na fila são preservados.
-Sem juntar dias, cada dia pode receber sua própria descrição. Datas de anos
-diferentes que produziriam a mesma subpasta MM-DD exigem importações separadas.
-
-Confira a árvore de destinos e confirme dentro do modal. Alterar uma opção
-exige revisar novamente. Fechar o modal ou pressionar Escape mantém a seleção.
-Data e câmera são editadas no botão **Editar**, junto à seleção. O botão
-**Atualizar arquivos** fica à direita da navbar, ao lado
-de **Importar custom**. Quando a fila está vazia, a área principal mostra apenas
-**Sem arquivos pendentes.**; falhas de carregamento ou atualização continuam visíveis.
-O modo automático e o vencimento de 30 dias continuam usando as regras originais.
-
-## Importar default
-
-O botão **Importar default**, à esquerda da navbar, usa a seleção da página e
-abre somente as descrições opcionais dos dias. Cada campo mostra a prévia da
-pasta: `2026-11-17` ou `2026-11-17 trilha guararema`. **Avançar** abre a revisão;
-**Voltar** permite corrigir os textos antes de confirmar.
-
-Esse fluxo mantém a estrutura do automático: vídeos diretamente na pasta do
-dia, JPEG em `photos/jpeg`, RAW em `photos/raw`, áudios em `audio` e proxies em
-`videos/proxy`. Cada dia permanece separado. As opções e descrições do modal custom
-não alteram o rascunho default. Selecionar parte de um dia importa somente os
-arquivos selecionados. O vencimento automático continua sem descrições.
-
-## Datas de gravação e edição em lote
-
-Selecione fotos, vídeos ou proxies e use **Editar**, junto aos controles de
-seleção. Áudios e outros tipos não são alterados pelo editor. O editor preenche
-a câmera identificada quando a seleção tem uma câmera comum.
-Se houver câmeras diferentes, o campo indica valores diferentes; mantê-lo sem
-editar preserva as câmeras de cada arquivo. Editar atribui a câmera informada à
-seleção; apagar restaura a identificação automática. Apenas os campos alterados
-são enviados, permitindo corrigir somente a câmera sem mudar as datas.
-A edição da data muda o dia na fila e nas pastas; os metadados são gravados
-somente na importação. O horário
-original é preservado, usando o nome DJI/CAM quando necessário e 00:00:00 quando
-não houver horário conhecido. Cancelar não modifica a seleção.
-
-Na web (default, custom e após 30 dias) e no daemon, fotos e vídeos usam a
-prioridade: correção manual, metadados válidos de captura, nome DJI/CAM e por
-último modificação. A leitura de datas termina antes da revisão dos destinos.
-Áudios mantêm as regras anteriores. Datas manuais sobrevivem a Atualizar e reiniciar.
-O campo `dateSource` também admite `metadata`; `captureTime` guarda data e hora.
-Offsets explícitos são preservados; timestamps sem fuso usam TZ, por padrão
-America/Sao_Paulo. Os campos QuickTime de criação são escritos em UTC.
-
-Quando a data vem do nome, a importação preenche os metadados de captura ausentes.
-Uma correção manual substitui os campos de captura compatíveis. Não são gravadas
-as datas derivadas apenas da modificação. JPEG, DNG, ARW e contêineres MP4/MOV
-compatíveis usam ExifTool; OSV/LRF/LRV dependem do formato real detectado, não da
-extensão. Não há sidecars ou transcodificação.
-
-A escrita usa uma cópia independente e verificada, mesmo no mesmo filesystem;
-é necessário espaço para essa cópia. A origem permanece intacta até a verificação
-e publicação do resultado sem sobrescrita. O estado distingue os hashes da
-origem e do resultado para recuperação. Se o formato não aceitar escrita ou o
-ExifTool falhar, a cópia alterada é descartada e os bytes originais são importados
-com aviso. Falhas de cópia/publicação/verificação preservam a origem para revisão.
-Arquivos já importados e movimentações em andamento não são migrados.
-
-O **sininho** à direita da navbar reúne os últimos 200 avisos de metadados da web,
-com contador de não lidas e **Marcar todas como lidas**. O histórico persiste em
-/state e a leitura é compartilhada entre navegadores. O daemon separado registra
-os avisos no log. A API oferece GET /api/notifications e POST
-/api/notifications/read; GET /api/files também inclui o histórico.
-
-## Andamento da importação
-
-O painel mostra arquivos concluídos, falhas e uma barra global com GB concluídos /
-total. O volume que falta inclui os arquivos com falha, destacados separadamente.
-A tabela fica recolhida em **Detalhes**. O botão **ⓘ** abre os caminhos, códigos,
-descrições e detalhes técnicos das falhas. O modal fecha por clique externo,
-Escape ou Fechar, sem interromper a importação. Os diagnósticos são persistentes.
-
-O backend define `importerr.ErrorCode` e um catálogo com nome/descrição de cada
-código, incluindo variantes de permissão, espaço, ausência, conflito, cancelamento
-e timeout por operação. Erros preservam `errors.Is`/`errors.As` e erros associados
-de rollback. Registros antigos recebem IMPORT_LEGACY_ERROR sem classificação por
-comparação de mensagens. Avisos de metadados não contam como falha se a importação
-dos bytes originais foi concluída. O texto `error` continua disponível; diagnósticos
-estruturados ficam em `errorDetails` e `warningDetails`.
-
-Endpoints: GET /api/import-error-codes, GET /api/import-progress/failures,
-GET /api/import-progress, POST /api/import-progress/dismiss e
-GET /api/import-progress/events (SSE). Respostas de erro HTTP expõem também
-X-Import-Error-Code, mantendo o texto existente para compatibilidade.
-
-Uma conexão SSE recebe mudanças no máximo uma vez por segundo e heartbeat a cada
-15 segundos. O produtor é compartilhado entre clientes e para quando não há
-ouvintes. Abas ocultas desconectam. A lista atualiza por mudanças persistidas,
-com intervalo mínimo de 2 segundos, adiando reconstruções durante edição/modal.
-Bytes usam acumuladores atômicos; hashes e cópias intermediárias não duplicam o
-volume concluído. Detalhes das falhas são consultados ao abrir ou quando mudam.
-
-Comparação controlada com 400 registros estáveis, 12 segundos e um cliente:
-14 requisições/420.658 bytes com polling contra 2 requisições/208.570 bytes com SSE,
-incluindo a carga inicial da lista. O stream enviou um snapshot. A CPU do processo
-variou 2 contra 1 ticks, amostra pequena demais para inferir ganho de CPU. Essa
-comparação não mede cópia de mídia nem atribui o consumo do importador à interface.
-
-Tamanhos comuns usam MB abaixo de 1024 MB e GB a partir desse limite. A barra
-global usa sempre GB, com uma casa decimal. O daemon separado continua sem painel.
-
-A descoberta de arquivos não executa ExifTool enquanto bloqueia a fila. Datas e
-câmeras são lidas em segundo plano, fora do mutex, e as datas da seleção são
-confirmadas antes da revisão/importação, também fora do bloqueio. A importação por
-prazo aguarda essa leitura. Recarregar a página exibe Carregando arquivos até a
-primeira resposta; falhas temporárias de leitura são repetidas com intervalo
-progressivo de 3 a 30 segundos, sem reintroduzir polling contínuo da lista.
-
-Miniaturas de RAW/JPG com o mesmo nome-base na mesma pasta compartilham a fonte JPG,
-o cache e um único download no navegador, mantendo cartões e metadados individuais.
-Extensões são comparadas sem distinguir maiúsculas de minúsculas. Um JPG ausente,
-instável ou ilegível permite recorrer ao RAW. Todas as miniaturas cabem em 480×320,
-preservando proporção e orientação. Dias expandidos têm prioridade nos downloads;
-os dias recolhidos continuam carregando. Ao liberar espaço no cache, versões sem
-referência atual são removidas antes das miniaturas em uso.
+Erros de importação usam `importerr.ErrorCode`, preservam `errors.Is`/`errors.As` e incluem causas associadas de rollback. O campo textual `error` permanece disponível junto de `errorDetails` e `warningDetails`; erros HTTP incluem `X-Import-Error-Code`. Registros antigos sem diagnóstico estruturado usam `IMPORT_LEGACY_ERROR`. Datas expõem `dateSource` e `captureTime`; o modelo bruto da câmera aparece em `model`.
