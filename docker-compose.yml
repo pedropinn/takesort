@@ -1,12 +1,12 @@
 services:
-  takesort:
-    build:
-      context: .
-      dockerfile: Dockerfile
+  takesort-web:
+    image: pedropinn/takesort:dev-latest
+    ports:
+      - "8080:8080"
     volumes:
-      - ./data:/media
+      - /mnt/hdd/media/videos:/media
     environment:
-      - TZ=America/Sao_Paulo
-      - TAKESORT_DEBOUNCE_INTERVAL=2s
-      - TAKESORT_LOG_LEVEL=info
+      TZ: America/Sao_Paulo
+      TAKESORT_DEBOUNCE_INTERVAL: 2s
+      TAKESORT_LOG_LEVEL: info
     restart: unless-stopped

@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"github.com/pinn/takesort/internal/appdata"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 // and skipped. Directories matching or inside ignoreDirs are skipped. Symlinks
 // are excluded.
 func ScanExisting(dir string, ignoreDirs []string, logger *slog.Logger) ([]string, error) {
+	ignoreDirs = append(append([]string{}, ignoreDirs...), appdata.Root(dir))
 	var files []string
 
 	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {

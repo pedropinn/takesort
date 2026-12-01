@@ -2,6 +2,7 @@ package watcher
 
 import (
 	"context"
+	"github.com/pinn/takesort/internal/appdata"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -25,7 +26,7 @@ func New(watchDir string, ignoreDirs []string, logger *slog.Logger) *Watcher {
 	return &Watcher{
 		events:     make(chan string, 64),
 		watchDir:   watchDir,
-		ignoreDirs: ignoreDirs,
+		ignoreDirs: append(append([]string{}, ignoreDirs...), appdata.Root(watchDir)),
 		logger:     logger,
 	}
 }

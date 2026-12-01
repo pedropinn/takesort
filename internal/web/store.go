@@ -1,0 +1,341 @@
+// Package web provides the review queue independently of the automatic watcher.
+package web
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/pinn/takesort/internal/appdata"
+	"github.com/pinn/takesort/internal/importerr"
+	"github.com/pinn/takesort/internal/layout"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+type File struct {
+	LayoutGroup        string             `json:"layoutGroup,omitempty"`
+	LayoutProfile      layout.Profile     `json:"layoutProfile,omitempty"`
+	PreviewPairVersion string             `json:"previewPairVersion,omitempty"`
+	PreviewSourceID    string             `json:"previewSourceId,omitempty"`
+	PreviewSharedKey   string             `json:"previewSharedKey,omitempty"`
+	PreviewKey         string             `json:"previewKey"`
+	PreviewDependency  string             `json:"previewDependency,omitempty"`
+	MetadataAttempts   int                `json:"metadataAttempts"`
+	MetadataNext       time.Time          `json:"metadataNext,omitempty"`
+	MetadataErrors     []importerr.Detail `json:"metadataErrors,omitempty"`
+	MetadataVersion    uint64             `json:"metadataVersion"`
+	MetadataCycle      uint64             `json:"metadataCycle"`
+	PreviewGeneration  uint64             `json:"previewGeneration"`
+
+	ErrorDetails      []importerr.Detail `json:"errorDetails,omitempty"`
+	WarningDetails    []importerr.Detail `json:"warningDetails,omitempty"`
+	CaptureTime       time.Time          `json:"captureTime,omitempty"`
+	DateRead          bool               `json:"dateRead"`
+	OutputDigest      string             `json:"outputDigest,omitempty"`
+	MetadataWarning   string             `json:"metadataWarning,omitempty"`
+	Attempt           *MoveAttempt       `json:"moveAttempt,omitempty"`
+	AssociationCamera string             `json:"associationCamera"`
+	ID                string             `json:"id"`
+	Path              string             `json:"path"`
+	Size              int64              `json:"size"`
+	Modified          time.Time          `json:"modified"`
+	FirstSeen         time.Time          `json:"firstSeen"`
+	Date              string             `json:"date"`
+	DateSource        string             `json:"dateSource"`
+	Kind              string             `json:"kind"`
+	Model             string             `json:"model"`
+	Manual            string             `json:"manual"`
+	Camera            string             `json:"camera"`
+	CameraSource      string             `json:"cameraSource"`
+	Association       string             `json:"association"`
+	Detached          bool               `json:"detached"`
+	MetadataRead      bool               `json:"metadataRead"`
+	Conflict          bool               `json:"conflict"`
+	Status            string             `json:"status"`
+	Error             string             `json:"error"`
+	Destination       string             `json:"destination"`
+	Digest            string             `json:"digest,omitempty"`
+}
+type CustomOptions struct {
+	MergeDays       bool   `json:"mergeDays"`
+	ExactDays       bool   `json:"exactDays"`
+	SeparateCameras bool   `json:"separateCameras"`
+	Description     string `json:"description"`
+}
+type Options struct {
+	Custom       *CustomOptions    `json:"custom,omitempty"`
+	Expected     map[string]string `json:"expected"`
+	IDs          []string          `json:"ids"`
+	Dates        map[string]string `json:"dates"`
+	Descriptions map[string]string `json:"descriptions"`
+	Subfolder    string            `json:"subfolder"`
+	Layout       string            `json:"layout"`
+}
+type Notification struct {
+	Details []importerr.Detail `json:"details,omitempty"`
+	ID      string             `json:"id"`
+	File    string             `json:"file"`
+	Message string             `json:"message"`
+	Created time.Time          `json:"created"`
+	Read    bool               `json:"read"`
+}
+type State struct {
+	MetadataCycle uint64           `json:"metadataCycle"`
+	ImportSession *ImportSession   `json:"importSession,omitempty"`
+	Notifications []Notification   `json:"notifications"`
+	Files         map[string]*File `json:"files"`
+	Options       Options          `json:"options"`
+}
+type observation struct {
+	Size     int64
+	Modified time.Time
+	Count    int
+}
+type Service struct {
+	layout             *layout.Store
+	previewFlightMu    sync.Mutex
+	previewFlights     map[string]chan struct{}
+	previewTrimMu      sync.Mutex
+	previewOnce        sync.Once
+	previewSlot        chan struct{}
+	previewWaiters     atomic.Int64
+	previewWake        chan struct{}
+	metadataWake       chan struct{}
+	metadataMu         sync.Mutex
+	refreshMu          sync.Mutex
+	lastFullRefresh    time.Time
+	previewLimit       int64
+	hubRunning         bool
+	progressMu         sync.Mutex
+	progressCounter    *atomic.Int64
+	progressRevision   atomic.Uint64
+	progressFailures   []FailureDetail
+	hubMu              sync.Mutex
+	hubClients         map[chan []byte]bool
+	progressView       ImportProgress
+	ctx                context.Context
+	link               func(string, string) error
+	renameNoReplace    func(string, string) error
+	lastState          []byte
+	mu                 sync.Mutex
+	state              State
+	input, media, data string
+	previews           string
+	observations       map[string]observation
+	interval           time.Duration
+	checks             int
+	now                func() time.Time
+}
+
+func newID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b[:])
+}
+func Open(input, media, data string, interval time.Duration, checks int) (*Service, error) {
+	s := &Service{previewWake: make(chan struct{}, 1), metadataWake: make(chan struct{}, 1), input: input, media: media, data: data, interval: interval, checks: checks, observations: map[string]observation{}, now: time.Now}
+	for _, p := range []*string{&s.input, &s.media} {
+		absolute, err := filepath.Abs(*p)
+		if err != nil {
+			return nil, err
+		}
+		if err = os.MkdirAll(absolute, 0750); err != nil {
+			return nil, err
+		}
+		*p, err = filepath.EvalSymlinks(absolute)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := appdata.Check(s.input); err != nil {
+		return nil, err
+	}
+	if s.data == "" {
+		s.data = appdata.State(s.input)
+	}
+	var err error
+	s.data, err = filepath.Abs(s.data)
+	if err != nil {
+		return nil, err
+	}
+	if err = appdata.Validate(s.media, s.input, s.data); err != nil {
+		return nil, err
+	}
+	if err = os.MkdirAll(s.data, 0750); err != nil {
+		return nil, err
+	}
+	s.data, err = filepath.EvalSymlinks(s.data)
+	if err != nil {
+		return nil, err
+	}
+	if err = appdata.Validate(s.media, s.input, s.data); err != nil {
+		return nil, err
+	}
+	s.previews, err = safePath(s.input, filepath.Join("app", "previews"))
+	if err != nil {
+		return nil, err
+	}
+	if err = os.MkdirAll(s.previews, 0750); err != nil {
+		return nil, err
+	}
+	s.layout = layout.New(s.media, s.input, s.data)
+	if err := s.layout.Recover(); err != nil {
+		return nil, err
+	}
+	s.previewLimit = 512 << 20
+	if v := os.Getenv("TAKESORT_PREVIEW_CACHE_BYTES"); v != "" {
+		limit, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || limit <= 0 {
+			return nil, fmt.Errorf("TAKESORT_PREVIEW_CACHE_BYTES inválido")
+		}
+		s.previewLimit = limit
+	}
+	s.state.Files = map[string]*File{}
+	b, e := os.ReadFile(filepath.Join(s.data, "state.json"))
+	if e == nil {
+		if e = json.Unmarshal(b, &s.state); e != nil {
+			return nil, e
+		}
+		if s.state.Files == nil {
+			s.state.Files = map[string]*File{}
+		}
+	} else if !os.IsNotExist(e) {
+		return nil, e
+	}
+	for _, f := range s.state.Files {
+		if metadataPending(f) && f.MetadataCycle == 0 {
+			s.enrollMetadata(f)
+		}
+	}
+	active := []string{}
+	for id, f := range s.state.Files {
+		if f.Status == "queued" || f.Status == "moving" {
+			active = append(active, id)
+		}
+	}
+	if s.state.ImportSession == nil {
+		s.enrollProgress(active)
+	}
+	s.refreshProgress()
+	for _, id := range active {
+		if s.state.Files[id].Status == "moving" {
+			s.progressView.Current = CurrentProgress{ID: id, Path: s.state.Files[id].Path, Stage: "recovering"}
+			break
+		}
+	}
+	if b != nil {
+		changed := 0
+		for _, f := range s.state.Files {
+			before := f.Date
+			refreshDate(f)
+			if f.Date != before {
+				changed++
+			}
+		}
+		s.identify()
+		if err := s.save(); err != nil {
+			return nil, err
+		}
+		if changed > 0 {
+			slog.Info("pending CAM dates recalculated", "count", changed)
+		}
+	}
+	if err := s.cleanupPreviews(); err != nil {
+		slog.Warn("preview cleanup", "error", err)
+	}
+	return s, nil
+}
+func inside(path, root string) bool {
+	r, e := filepath.Rel(root, path)
+	return e == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator))
+}
+
+// safePath rejects symlinks in every existing component, including parents.
+func safePath(root, relative string) (string, error) {
+	if filepath.IsAbs(relative) {
+		return "", errors.New("caminho absoluto não permitido")
+	}
+	p := filepath.Join(root, relative)
+	if !inside(p, root) {
+		return "", errors.New("caminho fora da raiz")
+	}
+	r, _ := filepath.Rel(root, p)
+	cur := root
+	for _, part := range strings.Split(r, string(filepath.Separator)) {
+		cur = filepath.Join(cur, part)
+		st, e := os.Lstat(cur)
+		if os.IsNotExist(e) {
+			continue
+		}
+		if e != nil {
+			return "", e
+		}
+		if st.Mode()&os.ModeSymlink != 0 {
+			return "", errors.New("link simbólico não permitido")
+		}
+	}
+	return p, nil
+}
+func (s *Service) save() (result error) {
+	defer func() { result = importerr.Wrap(importerr.StatePersist, result) }()
+	s.sharePreviews()
+	for _, f := range s.state.Files {
+		f.PreviewKey = previewKey(f)
+	}
+	b, e := json.Marshal(s.state)
+	if e != nil {
+		return e
+	}
+	if bytes.Equal(b, s.lastState) {
+		return nil
+	}
+	f, e := os.CreateTemp(s.data, "state-*")
+	if e != nil {
+		return e
+	}
+	name := f.Name()
+	defer func() { _ = os.Remove(name) }()
+	if _, e = f.Write(b); e == nil {
+		e = f.Sync()
+	}
+	ce := f.Close()
+	if e != nil {
+		return e
+	}
+	if ce != nil {
+		return ce
+	}
+	if e = os.Rename(name, filepath.Join(s.data, "state.json")); e != nil {
+		return e
+	}
+	d, e := os.Open(s.data)
+	if e != nil {
+		return e
+	}
+	defer func() { _ = d.Close() }()
+	if e = d.Sync(); e != nil {
+		return e
+	}
+	s.refreshProgress()
+	s.wakeWorkers()
+	s.lastState = b
+	return nil
+}
+func component(v string) error {
+	if strings.TrimSpace(v) != v || v == "." || v == ".." || strings.ContainsAny(v, "/\\\x00") {
+		return fmt.Errorf("nome inválido: %q", v)
+	}
+	return nil
+}

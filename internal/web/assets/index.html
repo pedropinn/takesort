@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>TakeSort • Importar</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+  <script defer src="/progress.js"></script>
+</head>
+<body>
+  <nav class="navbar" aria-label="Navegação principal">
+    <div class="navbar-left"><a class="brand" href="/">TAKESORT</a><button id="open-default">Importar default</button></div>
+    <div class="navbar-right"><button id="refresh">Atualizar arquivos</button><button id="open-custom" class="primary">Importar custom</button><button id="notifications" aria-label="Notificações"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg> <span id="unread-count" aria-live="polite"></span></button></div>
+  </nav>
+  <header id="page-header" hidden><div><h1>Suas memórias, organizadas.</h1><p>Selecione os arquivos ou dias que deseja importar.</p></div></header>
+  <main>
+    <p id="notice" role="status">Carregando arquivos…</p>
+    <section id="import-progress" hidden aria-labelledby="progress-title">
+      <div class="progress-heading"><h2 id="progress-title">Importação</h2><button id="dismiss-progress" hidden>Fechar</button></div>
+      <div class="progress-summary"><p id="progress-status" role="status"></p><button id="show-failures" class="info-button" aria-label="Ver detalhes das falhas" hidden>i</button></div><p id="progress-connection" role="status" hidden>Andamento temporariamente indisponível.</p>
+      <div class="global-progress"><progress id="progress-total" max="1" value="0" aria-label="Volume concluído"></progress><span id="progress-volume"></span></div><p id="progress-left"></p><details id="progress-details"><summary>Detalhes</summary>
+      <table><caption>Resumo da importação</caption><thead><tr><th scope="col">Status</th><th scope="col">Arquivos</th><th scope="col">Volume</th></tr></thead><tbody id="progress-rows"></tbody></table>
+      </details><p id="progress-discards" hidden></p><p id="progress-current"></p><progress id="progress-file" max="1" aria-label="Etapa do arquivo atual" hidden></progress>
+    </section>
+    <p id="empty-state" role="status" hidden>Sem arquivos pendentes.</p>
+    <div id="selection-bar" class="selection-bar" hidden><label><input id="select-all" type="checkbox">Selecionar todos</label><span id="selection-count" aria-live="polite">Nenhum arquivo selecionado</span><button id="edit-date" disabled>Editar</button></div>
+    <div id="files"></div>
+    <footer id="page-footer" hidden><p class="hint">Após 30 dias na entrada, arquivos reconhecidos são importados com a estrutura padrão. Desconhecidos ficam para revisão.</p></footer>
+  </main>
+  <dialog id="failures-dialog" aria-labelledby="failures-title"><div class="dialog-heading"><h2 id="failures-title">Falhas da importação</h2><button id="close-failures" autofocus>Fechar</button></div><div id="failures-list" role="status"></div></dialog>
+  <dialog id="refresh-dialog" aria-labelledby="refresh-title"><h2 id="refresh-title">Atualizar arquivos</h2><label class="check-option"><input type="radio" name="refresh-mode" value="new" checked>Atualizar novos arquivos</label><p>Preserva metadados e previews dos arquivos existentes.</p><label class="check-option"><input type="radio" name="refresh-mode" value="metadata">Atualizar só metadados</label><p>Relê câmera e data, preservando os previews e suas correções manuais.</p><label class="check-option"><input type="radio" name="refresh-mode" value="all">Atualizar tudo</label><p>Descobre arquivos, relê metadados e regenera previews quando forem exibidos.</p><p id="refresh-error" role="alert" class="error"></p><button id="cancel-refresh">Cancelar</button><button id="confirm-refresh" class="primary">Atualizar</button></dialog>
+  <dialog id="date-dialog" aria-labelledby="date-title"><h2 id="date-title">Editar arquivos selecionados</h2><p id="date-summary"></p><p>A organização será atualizada agora. A correção da data será gravada nos metadados na importação, preservando o horário quando disponível.</p><label class="field">Data<input type="date" id="date-input"></label><label class="field">Câmera<input id="camera-input" aria-describedby="camera-hint"><small id="camera-hint">Edite para atribuir uma câmera à seleção. Apagar o valor restaura a identificação automática.</small></label><p id="date-error" class="error" role="alert"></p><button id="cancel-date">Cancelar</button><button id="apply-date" class="primary">Aplicar</button></dialog>
+  <dialog id="notifications-dialog" aria-labelledby="notifications-title"><div class="dialog-heading"><h2 id="notifications-title">Notificações</h2><button id="close-notifications">Fechar</button></div><button id="read-notifications">Marcar todas como lidas</button><div id="notifications-list"></div></dialog>
+  <dialog id="custom-dialog" aria-labelledby="custom-title">
+    <div class="dialog-heading"><div><small>ORGANIZE A SELEÇÃO</small><h2 id="custom-title">Importar custom</h2></div><button id="close-custom" aria-label="Fechar importação customizada">Fechar</button></div>
+    <p id="custom-summary"></p>
+    <p id="custom-notice" role="status"></p>
+    <fieldset id="custom-controls">
+      <legend id="organization-legend">Organização das pastas</legend>
+      <div class="custom-only">
+      <label class="check-option"><input type="checkbox" id="merge-days"><span>Juntar dias na mesma pasta<small>O primeiro dia em ordem cronológica dá nome à pasta principal.</small></span></label>
+      <label class="check-option nested"><input type="checkbox" id="exact-days" disabled><span>Subpastas com dias exatos<small>Cria uma pasta MM-DD para cada dia dentro da pasta principal.</small></span></label>
+      <label class="check-option"><input type="checkbox" id="separate-cameras"><span>Separar por câmera</span></label>
+      <p class="hint">As pastas dependem dos tipos de cada grupo. Com fotos e vídeos, são criadas photo e videos. RAWs usam raw e proxies usam proxy dentro da pasta dos vídeos. Confira os destinos na árvore antes de confirmar.</p>
+      </div>
+      <div id="day-descriptions"></div>
+      <button id="plan" class="primary">Revisar destinos</button>
+    </fieldset>
+    <section id="review" hidden><h3>Confira a importação</h3><pre id="destinations"></pre><p id="plan-errors" class="error"></p><button id="back-default" hidden>Voltar</button><button id="confirm" class="primary">Confirmar importação</button></section>
+  </dialog>
+</body>
+</html>

@@ -20,28 +20,28 @@ func TestBuildDestPath_VideoMovedToDateRoot(t *testing.T) {
 	assert.Equal(t, filepath.Join("/media", "2026", "2026-03-15"), dest)
 }
 
-func TestBuildDestPath_PhotoJPEGMovedToPhotosJpeg(t *testing.T) {
+func TestBuildDestPath_PhotoJPEGMovedToRoot(t *testing.T) {
 	modTime := time.Date(2026, 3, 15, 10, 0, 0, 0, time.UTC)
 
 	dest := mover.BuildDestPath("/media", modTime, classifier.PhotoJPEG)
 
-	assert.Equal(t, filepath.Join("/media", "2026", "2026-03-15", "photos", "jpeg"), dest)
+	assert.Equal(t, filepath.Join("/media", "2026", "2026-03-15"), dest)
 }
 
-func TestBuildDestPath_PhotoRAWMovedToPhotosRaw(t *testing.T) {
+func TestBuildDestPath_PhotoRAWMovedToRaw(t *testing.T) {
 	modTime := time.Date(2026, 3, 15, 10, 0, 0, 0, time.UTC)
 
 	dest := mover.BuildDestPath("/media", modTime, classifier.PhotoRAW)
 
-	assert.Equal(t, filepath.Join("/media", "2026", "2026-03-15", "photos", "raw"), dest)
+	assert.Equal(t, filepath.Join("/media", "2026", "2026-03-15", "raw"), dest)
 }
 
-func TestBuildDestPath_AudioMovedToAudioDir(t *testing.T) {
+func TestBuildDestPath_AudioMovedToRoot(t *testing.T) {
 	modTime := time.Date(2026, 3, 15, 10, 0, 0, 0, time.UTC)
 
 	dest := mover.BuildDestPath("/media", modTime, classifier.Audio)
 
-	assert.Equal(t, filepath.Join("/media", "2026", "2026-03-15", "audio"), dest)
+	assert.Equal(t, filepath.Join("/media", "2026", "2026-03-15"), dest)
 }
 
 func TestBuildDestPath_ProxyMovedToProxyDir(t *testing.T) {
@@ -71,7 +71,7 @@ func TestMoveFile_VideoMovedToDateDir(t *testing.T) {
 	assert.NoFileExists(t, srcFile)
 }
 
-func TestMoveFile_PhotoJPEGMovedToPhotosJpeg(t *testing.T) {
+func TestMoveFile_PhotoJPEGMovedToRoot(t *testing.T) {
 	tmpDir := t.TempDir()
 	srcDir := filepath.Join(tmpDir, "temp")
 	mediaDir := filepath.Join(tmpDir, "media")
@@ -90,7 +90,7 @@ func TestMoveFile_PhotoJPEGMovedToPhotosJpeg(t *testing.T) {
 	assert.NoFileExists(t, srcFile)
 }
 
-func TestMoveFile_PhotoRAWMovedToPhotosRaw(t *testing.T) {
+func TestMoveFile_PhotoRAWMovedToRaw(t *testing.T) {
 	tmpDir := t.TempDir()
 	srcDir := filepath.Join(tmpDir, "temp")
 	mediaDir := filepath.Join(tmpDir, "media")
@@ -109,7 +109,7 @@ func TestMoveFile_PhotoRAWMovedToPhotosRaw(t *testing.T) {
 	assert.NoFileExists(t, srcFile)
 }
 
-func TestMoveFile_AudioMovedToAudioDir(t *testing.T) {
+func TestMoveFile_AudioMovedToRoot(t *testing.T) {
 	tmpDir := t.TempDir()
 	srcDir := filepath.Join(tmpDir, "temp")
 	mediaDir := filepath.Join(tmpDir, "media")
@@ -147,4 +147,22 @@ func TestMoveFile_CreatesDirectoryAutomatically(t *testing.T) {
 	require.NoError(t, err)
 	assert.DirExists(t, destDir)
 	assert.FileExists(t, filepath.Join(destDir, "clip.mp4"))
+}
+
+func TestExclusivePublicationPreservesConflict(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "source", "clip.mp4")
+	dest := filepath.Join(root, "dest")
+	require.NoError(t, os.MkdirAll(filepath.Dir(src), 0750))
+	require.NoError(t, os.MkdirAll(dest, 0750))
+	require.NoError(t, os.WriteFile(src, []byte("original"), 0640))
+	target := filepath.Join(dest, "clip.mp4")
+	require.NoError(t, os.WriteFile(target, []byte("foreign"), 0640))
+	require.Error(t, mover.MoveFile(src, dest))
+	original, err := os.ReadFile(src)
+	require.NoError(t, err)
+	assert.Equal(t, "original", string(original))
+	existing, err := os.ReadFile(target)
+	require.NoError(t, err)
+	assert.Equal(t, "foreign", string(existing))
 }

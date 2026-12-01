@@ -19,14 +19,17 @@ const (
 )
 
 var extMap = map[string]FileType{
-	".mp4": Video,
-	".lrf": Proxy,
-	".lrv": Proxy,
-	".jpg": PhotoJPEG,
-	".dng": PhotoRAW,
-	".wav": Audio,
-	".thm": Trash,
-	".srt": Trash,
+	".mp4":  Video,
+	".osv":  Video,
+	".lrf":  Proxy,
+	".lrv":  Proxy,
+	".jpg":  PhotoJPEG,
+	".jpeg": PhotoJPEG,
+	".dng":  PhotoRAW,
+	".arw":  PhotoRAW,
+	".wav":  Audio,
+	".thm":  Trash,
+	".srt":  Trash,
 }
 
 // Classify returns the FileType for a given filename based on its extension.

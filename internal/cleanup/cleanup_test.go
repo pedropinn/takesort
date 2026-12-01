@@ -63,3 +63,14 @@ func TestCleanEmptyDirs_NeverRemovesRoot(t *testing.T) {
 
 	assert.DirExists(t, root)
 }
+
+func TestCleanEmptyDirsPreservesReservedAppTree(t *testing.T) {
+	root := t.TempDir()
+	state := filepath.Join(root, "app", "state")
+	previews := filepath.Join(root, "app", "previews")
+	require.NoError(t, os.MkdirAll(state, 0750))
+	require.NoError(t, os.MkdirAll(previews, 0750))
+	require.NoError(t, cleanup.CleanEmptyDirs(root, nil))
+	assert.DirExists(t, state)
+	assert.DirExists(t, previews)
+}

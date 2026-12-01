@@ -5,11 +5,11 @@ import (
 	"time"
 )
 
-// djiPattern matches DJI filenames with a 14-digit timestamp after the prefix.
+// djiPattern matches DJI filenames with a 14-digit timestamp after either supported prefix.
 // Example: DJI_20260218094732_0004_D.MP4
-var djiPattern = regexp.MustCompile(`^(?i)DJI_(\d{14})_`)
+var djiPattern = regexp.MustCompile(`(?i)^(?:DJI|CAM)_(\d{14})_`)
 
-// ExtractDate parses the embedded date from a DJI filename.
+// ExtractDate parses the embedded calendar date from a DJI or CAM filename.
 // It returns the parsed date and true on success, or a zero time and false
 // if the filename does not match the DJI pattern or the date is invalid.
 func ExtractDate(filename string) (time.Time, bool) {

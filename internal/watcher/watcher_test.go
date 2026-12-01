@@ -173,8 +173,11 @@ func TestWatcher_HiddenDirCreatedAtRuntimeIsDeleted(t *testing.T) {
 
 	// Create a hidden directory at runtime
 	hiddenDir := filepath.Join(tmpDir, ".Trashes")
-	require.NoError(t, os.MkdirAll(hiddenDir, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(hiddenDir, "junk.dat"), []byte("junk"), 0o644))
+	// Publish a complete directory, avoiding a race with its immediate deletion.
+	staging := filepath.Join(t.TempDir(), ".Trashes")
+	require.NoError(t, os.MkdirAll(staging, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(staging, "junk.dat"), []byte("junk"), 0644))
+	require.NoError(t, os.Rename(staging, hiddenDir))
 
 	time.Sleep(300 * time.Millisecond)
 
@@ -190,5 +193,42 @@ func TestWatcher_HiddenDirCreatedAtRuntimeIsDeleted(t *testing.T) {
 		assert.Equal(t, validFile, path)
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for valid event after hidden dir deletion")
+	}
+}
+
+func TestWatcherIgnoresExistingAndNewInternalAppTree(t *testing.T) {
+	for _, existing := range []bool{false, true} {
+		t.Run(map[bool]string{false: "new", true: "existing"}[existing], func(t *testing.T) {
+			root := t.TempDir()
+			app := filepath.Join(root, "app")
+			if existing {
+				require.NoError(t, os.MkdirAll(filepath.Join(app, "state"), 0750))
+			}
+			w := watcher.New(root, nil, slog.Default())
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- w.Start(ctx) }()
+			time.Sleep(100 * time.Millisecond)
+			require.NoError(t, os.MkdirAll(filepath.Join(app, "previews", ".hidden"), 0750))
+			require.NoError(t, os.WriteFile(filepath.Join(app, "previews", ".hidden", "keep.bin"), []byte("keep"), 0640))
+			require.NoError(t, os.WriteFile(filepath.Join(app, "previews", "cache.JPG"), []byte("cache"), 0640))
+			valid := filepath.Join(root, "valid.mp4")
+			require.NoError(t, os.WriteFile(valid, []byte("media"), 0640))
+			select {
+			case path := <-w.Events():
+				assert.Equal(t, valid, path)
+			case <-time.After(2 * time.Second):
+				t.Fatal("no media event")
+			}
+			select {
+			case path := <-w.Events():
+				t.Fatal("internal event", path)
+			case <-time.After(100 * time.Millisecond):
+			}
+			assert.FileExists(t, filepath.Join(app, "previews", ".hidden", "keep.bin"))
+			cancel()
+			require.NoError(t, <-done)
+		})
 	}
 }

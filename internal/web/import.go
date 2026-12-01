@@ -1,0 +1,511 @@
+package web
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"github.com/pinn/takesort/internal/importerr"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/pinn/takesort/internal/appdata"
+	"github.com/pinn/takesort/internal/capturedate"
+	"github.com/pinn/takesort/internal/classifier"
+	"github.com/pinn/takesort/internal/layout"
+)
+
+type PlanItem struct {
+	Warnings       []importerr.Detail `json:"warnings,omitempty"`
+	Group          string             `json:"group,omitempty"`
+	Profile        layout.Profile     `json:"profile,omitempty"`
+	Moves          []layout.Move      `json:"moves,omitempty"`
+	LayoutRevision string             `json:"layoutRevision,omitempty"`
+	ID             string             `json:"id"`
+	Source         string             `json:"source"`
+	Destination    string             `json:"destination"`
+	Action         string             `json:"action"`
+	Error          string             `json:"error"`
+	ErrorDetails   []importerr.Detail `json:"errorDetails,omitempty"`
+}
+
+func (s *Service) plan(o Options) ([]PlanItem, error) {
+	if filepath.IsAbs(o.Subfolder) {
+		return nil, importerr.New(importerr.InvalidPath, "subpasta precisa ser relativa")
+	}
+	if _, e := safePath(s.media, o.Subfolder); e != nil {
+		return nil, importerr.Wrap(importerr.InvalidPath, e)
+	}
+	switch o.Layout {
+	case "", "default", "none", "type", "camera", "type/camera", "camera/type":
+	default:
+		return nil, importerr.New(importerr.InvalidOptions, "organização inválida")
+	}
+	for _, v := range o.Descriptions {
+		if e := component(strings.TrimSpace(v)); e != nil {
+			return nil, importerr.Wrap(importerr.InvalidOptions, e)
+		}
+	}
+	firstDay, err := s.customFirstDay(o)
+	if err != nil {
+		return nil, importerr.Wrap(importerr.InvalidOptions, err)
+	}
+	result := []PlanItem{}
+	seen := map[string]bool{}
+
+	for _, id := range o.IDs {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		f := s.state.Files[id]
+		if f == nil {
+			return nil, importerr.New(importerr.FileUnavailable, "arquivo não encontrado")
+		}
+		if appdata.Contains(filepath.Join(s.input, f.Path), appdata.Root(s.input)) {
+			return nil, importerr.New(importerr.InvalidPath, "pasta app reservada à aplicação")
+		}
+		p := PlanItem{ID: id, Source: f.Path, Action: "move"}
+		if f.Status != "pending" && f.Status != "error" {
+			p.Error = "arquivo indisponível ou em processamento"
+			p.ErrorDetails = importerr.Details(importerr.New(importerr.FileUnavailable, p.Error))
+		}
+		if f.Conflict {
+			p.Error = "câmeras divergentes na associação"
+			p.ErrorDetails = importerr.Details(importerr.New(importerr.CameraConflict, p.Error))
+		}
+		if f.Kind == "unknown" {
+			p.Action = "keep"
+			p.Error = "formato desconhecido: preservado para revisão"
+			p.ErrorDetails = importerr.Details(importerr.New(importerr.UnsupportedFormat, p.Error))
+		}
+		date := f.Date
+		if v := o.Dates[id]; v != "" {
+			date = v
+		}
+		t, e := time.Parse("2006-01-02", date)
+		if e != nil {
+			return nil, importerr.New(importerr.InvalidDate, "data inválida")
+		}
+		if f.Kind == "trash" {
+			p.Action = "delete"
+		} else if f.Kind != "unknown" {
+			dir := ""
+			if o.Custom != nil {
+				dir, e = customDest(o, f, t, firstDay)
+				if e != nil {
+					return nil, importerr.Wrap(importerr.InvalidOptions, e)
+				}
+			} else if o.Layout == "default" || o.Layout == "" {
+				day := date
+				if suffix := strings.TrimSpace(o.Descriptions[date]); suffix != "" {
+					day += " " + suffix
+				}
+				dir = filepath.Join(o.Subfolder, t.Format("2006"), day)
+			} else {
+				day := date
+				if suffix := strings.TrimSpace(o.Descriptions[date]); suffix != "" {
+					day += " " + suffix
+				}
+				dir = filepath.Join(o.Subfolder, t.Format("2006"), day)
+				camera := f.Camera
+				if camera == "" {
+					camera = "não identificada"
+				}
+				if e := component(camera); e != nil {
+					return nil, importerr.Wrap(importerr.InvalidOptions, e)
+				}
+				if o.Layout == "camera" || o.Layout == "camera/type" || o.Layout == "type/camera" {
+					dir = filepath.Join(dir, camera)
+				}
+			}
+			name := filepath.Base(f.Path)
+			if f.Kind == "proxy" {
+				name = strings.TrimSuffix(name, filepath.Ext(name)) + ".mp4"
+			}
+			p.Group = dir
+			p.Destination = filepath.Join(dir, name)
+		}
+		result = append(result, p)
+	}
+	return s.adaptivePlan(result)
+}
+func digest(path string) (string, error) {
+	return digestContext(context.Background(), path)
+}
+func digestContext(ctx context.Context, path string) (string, error) {
+	f, e := os.Open(path)
+	if e != nil {
+		return "", importerr.Wrap(importerr.SourceOpen, e)
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return "", importerr.Wrap(importerr.SourceStat, err)
+	}
+	ctx = phaseContext(ctx, "verifying", info.Size())
+	h := sha256.New()
+	if _, e = io.Copy(h, contextReader{ctx, f}); e != nil {
+		return "", importerr.Wrap(importerr.HashRead, e)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+func syncDir(path string) error {
+	d, e := os.Open(path)
+	if e != nil {
+		return importerr.Wrap(importerr.SourceOpen, e)
+	}
+	defer func() { _ = d.Close() }()
+	return d.Sync()
+}
+
+// execute persists intent before creating a destination. Recovery only removes a
+// source after both source and destination match the journaled content digest.
+func (s *Service) execute(f *File) (result error) {
+	if appdata.Contains(filepath.Join(s.input, f.Path), appdata.Root(s.input)) {
+		return importerr.New(importerr.InvalidPath, "pasta app reservada à aplicação")
+	}
+	if f.LayoutGroup != "" {
+		s.mu.Lock()
+		seeds := s.layoutSeeds()
+		s.mu.Unlock()
+		if err := s.layout.Apply(f.LayoutGroup, f.LayoutProfile, seeds); err != nil {
+			return err
+		}
+		entries, err := s.layout.Entries()
+		if err != nil {
+			return err
+		}
+		s.mu.Lock()
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.ID, "web:") {
+				if previous := s.state.Files[strings.TrimPrefix(entry.ID, "web:")]; previous != nil && previous.Status == "done" {
+					previous.Destination = entry.Path
+				}
+			}
+		}
+		err = s.save()
+		s.mu.Unlock()
+		if err != nil {
+			return err
+		}
+	}
+	// Validate before registering rollback, so an old unsafe journal cannot
+	// finalize or remove a file inside the inbox after a configuration change.
+	if f.Destination != "DELETE" {
+		if _, err := s.destinationPath(f.Destination); err != nil {
+			return importerr.Wrap(importerr.InvalidPath, err)
+		}
+	}
+	stage := "preparing"
+	if f.Status == "moving" {
+		stage = "recovering"
+	}
+	phaseContext(s.contextFor(f), stage, 0)
+	defer func() {
+		if result != nil && f.Attempt != nil {
+			// Once the source is gone, a verified destination is the surviving
+			// original. Finalize it instead of attempting destructive rollback.
+			src, srcErr := safePath(s.input, f.Path)
+			dst, dstErr := s.destinationPath(f.Destination)
+			if srcErr == nil && dstErr == nil {
+				if _, err := os.Stat(src); os.IsNotExist(err) {
+					if sum, err := digestContext(s.contextFor(f), dst); err == nil && sum == f.resultDigest() {
+						f.Status, f.Error, f.Attempt = "done", "", nil
+						result = s.persist(f)
+						return
+					}
+				}
+			}
+			result = errors.Join(result, s.rollback(f))
+			result = errors.Join(result, s.persist(f))
+		}
+	}()
+
+	src, e := safePath(s.input, f.Path)
+	if e != nil {
+		return importerr.Wrap(importerr.InvalidPath, e)
+	}
+	st, e := os.Stat(src)
+	if os.IsNotExist(e) && f.Status == "moving" {
+		if f.Destination == "DELETE" {
+			f.Status = "done"
+			f.Attempt = nil
+			return s.persist(f)
+		}
+		dst, de := s.destinationPath(f.Destination)
+		if de != nil {
+			return importerr.Wrap(importerr.InvalidPath, de)
+		}
+		d, de := digestContext(s.contextFor(f), dst)
+		if de == nil && d == f.resultDigest() {
+			f.Status = "done"
+			f.Attempt = nil
+			return s.persist(f)
+		}
+		return importerr.New(importerr.SourceMissing, "origem ausente; recuperação requer revisão")
+	}
+	if e != nil {
+		return importerr.Wrap(importerr.SourceStat, e)
+	}
+	if st.Size() != f.Size || !st.ModTime().Equal(f.Modified) {
+		return importerr.New(importerr.SourceChanged, "arquivo mudou desde a revisão")
+	}
+	if f.Destination == "DELETE" {
+		f.Status = "moving"
+		f.Attempt = &MoveAttempt{Files: map[string]string{}}
+		if e = s.persist(f); e != nil {
+			return importerr.Wrap(importerr.StatePersist, e)
+		}
+		phaseContext(s.contextFor(f), "finalizing", 0)
+		if e = os.Remove(src); e != nil {
+			return importerr.Wrap(importerr.SourceRemove, e)
+		}
+		f.Status = "done"
+		f.Attempt = nil
+		return s.persist(f)
+	}
+	dst, e := s.destinationPath(f.Destination)
+	if e != nil {
+		return importerr.Wrap(importerr.InvalidPath, e)
+	}
+	if f.Attempt != nil {
+		// A transformed destination journaled before a crash can be finalized only
+		// when both its identity and result digest still match our publication.
+		st, statErr := os.Lstat(dst)
+		sum, sumErr := digestContext(s.contextFor(f), dst)
+		rel, _ := filepath.Rel(s.media, dst)
+		if f.OutputDigest == "" || statErr != nil || sumErr != nil || sum != f.OutputDigest || f.Attempt.Files[rel] != fileIdentity(st) {
+			return importerr.New(importerr.Interrupted, "importação interrompida; tentativa cancelada")
+		}
+	}
+	if err := s.contextFor(f).Err(); err != nil {
+		return importerr.Wrap(importerr.CopyWrite, err)
+	}
+	if f.Status != "moving" {
+		if _, e = os.Lstat(dst); !os.IsNotExist(e) {
+			return importerr.New(importerr.DestinationExists, "destino já existe")
+		}
+		f.OutputDigest = ""
+		f.Digest, e = digestContext(s.contextFor(f), src)
+		if e != nil {
+			return importerr.Wrap(importerr.DestinationStat, e)
+		}
+		f.Status = "moving"
+		f.Attempt = &MoveAttempt{Files: map[string]string{}}
+		if e = s.persist(f); e != nil {
+			return importerr.Wrap(importerr.StatePersist, e)
+		}
+	}
+	if _, e = os.Stat(dst); os.IsNotExist(e) {
+		if e = os.MkdirAll(filepath.Dir(dst), 0750); e != nil {
+			return importerr.Wrap(importerr.DirectoryCreate, e)
+		}
+		if _, e = s.destinationPath(f.Destination); e != nil {
+			return importerr.Wrap(importerr.InvalidPath, e)
+		}
+		// Hard links remain the fast path on compatible filesystems.
+		if e = s.publishWithDate(src, dst, f); e != nil {
+			return importerr.Wrap(importerr.InvalidPath, e)
+		}
+		if e = syncDir(filepath.Dir(dst)); e != nil {
+			return importerr.Wrap(importerr.DirectorySync, e)
+		}
+
+	} else if e != nil {
+		return importerr.Wrap(importerr.DirectorySync, e)
+	}
+	if _, err := os.Stat(src); os.IsNotExist(err) {
+		sum, err := digestContext(s.contextFor(f), dst)
+		if err != nil || sum != f.resultDigest() {
+			return importerr.New(importerr.RecoveryMismatch, "movimentação requer revisão; destino preservado")
+		}
+		f.Status = "done"
+		f.Error = ""
+		f.Attempt = nil
+		return s.persist(f)
+	}
+	a, e := digestContext(s.contextFor(f), src)
+	if e != nil {
+		return importerr.Wrap(importerr.StatePersist, e)
+	}
+	b, e := digestContext(s.contextFor(f), dst)
+	if e != nil {
+		return importerr.Wrap(importerr.StatePersist, e)
+	}
+	if a != f.Digest || b != f.resultDigest() {
+		return importerr.New(importerr.ContentMismatch, "conteúdo mudou; origem preservada")
+	}
+	temp := filepath.Join(filepath.Dir(dst), ".takesort-"+f.ID)
+	if sum, err := digestContext(s.contextFor(f), temp); err == nil && sum == f.resultDigest() {
+		if err = os.Remove(temp); err != nil {
+			return importerr.Wrap(importerr.TemporaryRemove, err)
+		}
+	}
+	if e = s.contextFor(f).Err(); e != nil {
+		return importerr.Wrap(importerr.TemporaryRemove, e)
+	}
+	phaseContext(s.contextFor(f), "finalizing", 0)
+	if e = os.Remove(src); e != nil {
+		return importerr.Wrap(importerr.SourceRemove, e)
+	}
+	if e = syncDir(filepath.Dir(src)); e != nil {
+		return importerr.Wrap(importerr.DirectorySync, e)
+	}
+	f.Status = "done"
+	f.Error = ""
+	f.Attempt = nil
+	return s.persist(f)
+}
+func (s *Service) persist(f *File) (result error) {
+	// Catalog verification can read large files; keep it outside the queue mutex.
+	if f.Status == "done" && f.LayoutGroup != "" && f.Destination != "DELETE" {
+		if err := s.layout.Register(layout.Entry{ID: "web:" + f.ID, Group: f.LayoutGroup, Path: f.Destination, Kind: classifier.Classify(f.Path), Digest: f.resultDigest()}); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	defer func() {
+		s.mu.Unlock()
+		if result == nil && f.Status == "done" && f.Error == "" {
+			if err := s.cleanupPreviews(); err != nil {
+				slog.Warn("preview cleanup", "error", err)
+			}
+		}
+	}()
+	copy := *f
+	if f.Attempt != nil {
+		copy.Attempt = &MoveAttempt{Files: map[string]string{}}
+		for path, identity := range f.Attempt.Files {
+			copy.Attempt.Files[path] = identity
+		}
+	}
+	s.state.Files[f.ID] = &copy
+	if f.Status == "done" {
+		s.finishProgress(f)
+	}
+	if f.MetadataWarning != "" {
+		found := false
+		for _, n := range s.state.Notifications {
+			if n.ID == f.ID {
+				found = true
+			}
+		}
+		if !found {
+			s.state.Notifications = append(s.state.Notifications, Notification{ID: f.ID, File: f.Path, Message: f.MetadataWarning, Details: f.WarningDetails, Created: s.now()})
+			if len(s.state.Notifications) > 200 {
+				s.state.Notifications = s.state.Notifications[len(s.state.Notifications)-200:]
+			}
+		}
+	}
+	return s.save()
+}
+
+func (s *Service) work() error {
+	// The mutex also serializes manual confirmation against deadline processing.
+	var next *File
+	for _, f := range s.state.Files {
+		if f.Status == "moving" {
+			next = f
+			break
+		}
+		if f.Status == "queued" && next == nil {
+			next = f
+		}
+	}
+	if next != nil {
+		f := next
+		copy := *f
+		if s.state.ImportSession == nil {
+			s.enrollProgress([]string{f.ID})
+			s.refreshProgress()
+		}
+		s.mu.Unlock()
+		err := s.execute(&copy)
+		s.mu.Lock()
+		if e := err; e != nil {
+			f = s.state.Files[copy.ID]
+			f.Status = "error"
+			f.Error = e.Error()
+			f.ErrorDetails = importerr.Details(e)
+			s.finishProgress(f)
+			if e = s.save(); e != nil {
+				return importerr.Wrap(importerr.StatePersist, e)
+			}
+		}
+		return nil
+	}
+	ids := []string{}
+	for _, f := range s.state.Files {
+		if (!capturedate.Eligible(f.Path) || f.DateRead) && f.Status == "pending" && f.Kind != "unknown" && !f.Conflict && !s.now().Before(f.FirstSeen.Add(30*24*time.Hour)) {
+			ids = append(ids, f.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	plan, e := s.plan(Options{IDs: ids, Layout: "default"})
+	if e != nil {
+		return importerr.Wrap(importerr.StatePersist, e)
+	}
+	for _, p := range plan {
+		f := s.state.Files[p.ID]
+		if p.Error != "" {
+			f.Status = "error"
+			f.Error = p.Error
+			f.ErrorDetails = p.ErrorDetails
+			continue
+		}
+		f.LayoutGroup = p.Group
+		f.LayoutProfile = p.Profile
+		f.Destination = p.Destination
+		if p.Action == "delete" {
+			f.Destination = "DELETE"
+		}
+		f.Status = "queued"
+	}
+	queued := []string{}
+	for _, p := range plan {
+		if s.state.Files[p.ID].Status == "queued" {
+			queued = append(queued, p.ID)
+		}
+	}
+	s.enrollProgress(queued)
+	return s.save()
+}
+func (s *Service) Run(ctx context.Context) {
+	s.ctx = ctx
+	var workers sync.WaitGroup
+	workers.Add(3)
+	go func() { defer workers.Done(); s.previewWorker(ctx) }()
+	go func() { defer workers.Done(); s.previewWorker(ctx) }()
+	go func() { defer workers.Done(); s.metadataWorker(ctx) }()
+	defer workers.Wait()
+	ticker := time.NewTicker(s.interval)
+	defer ticker.Stop()
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		s.mu.Lock()
+		e := s.scan()
+		if e == nil {
+			e = s.work()
+		}
+		s.mu.Unlock()
+		if e != nil {
+			slog.Error("review queue", "error", fmt.Sprint(e))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}

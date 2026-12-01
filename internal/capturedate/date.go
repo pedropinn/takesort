@@ -1,0 +1,167 @@
+// Package capturedate reads capture dates and edits only independent staging copies.
+package capturedate
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"github.com/pinn/takesort/internal/importerr"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+var filename = regexp.MustCompile(`(?i)^(?:DJI|CAM)_(\d{14})_`)
+
+func Eligible(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".jpg", ".jpeg", ".dng", ".arw", ".mp4", ".mov", ".osv", ".lrf", ".lrv":
+		return true
+	}
+	return false
+}
+func Location() *time.Location {
+	if zone := os.Getenv("TZ"); zone != "" {
+		if loc, e := time.LoadLocation(zone); e == nil {
+			return loc
+		}
+	}
+	if time.Local != time.UTC {
+		return time.Local
+	}
+	l, err := time.LoadLocation("America/Sao_Paulo")
+	if err == nil {
+		return l
+	}
+	return time.FixedZone("BRT", -3*3600)
+}
+func Parse(value string) (time.Time, bool) {
+	for _, layout := range []string{"2006:01:02 15:04:05.999999999Z07:00", "2006:01:02 15:04:05Z07:00", "2006:01:02 15:04:05.999999999", "2006:01:02 15:04:05", time.RFC3339} {
+		if t, e := time.ParseInLocation(layout, value, Location()); e == nil && t.Year() > 1 {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+func FromName(path string) (time.Time, bool) {
+	m := filename.FindStringSubmatch(filepath.Base(path))
+	if m == nil {
+		return time.Time{}, false
+	}
+	t, e := time.ParseInLocation("20060102150405", m[1], Location())
+	return t, e == nil
+}
+
+type Metadata struct {
+	Date     time.Time
+	Model    string
+	FileType string
+}
+
+func Inspect(ctx context.Context, path string) (Metadata, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	b, e := exec.CommandContext(ctx, "exiftool", "-j", "-G1", "-s", "-api", "QuickTimeUTC=1", "-DateTimeOriginal", "-CreateDate", "-CreationDate", "-OffsetTimeOriginal", "-FileType", "-Model", "-CameraModelName", path).Output()
+	if e != nil {
+		if ctx.Err() != nil {
+			e = ctx.Err()
+		}
+		return Metadata{}, importerr.Wrap(importerr.MetadataRead, e)
+	}
+	var rows []map[string]any
+	if e = json.Unmarshal(b, &rows); e != nil || len(rows) == 0 {
+		return Metadata{}, importerr.New(importerr.MetadataInvalid, "metadados inválidos")
+	}
+	row := rows[0]
+	typ, _ := row["File:FileType"].(string)
+	result := Metadata{FileType: typ}
+	for _, key := range []string{"IFD0:Model", "Model", "CameraModelName", "ExifIFD:CameraModelName", "XMP-tiff:Model"} {
+		if v, ok := row[key].(string); ok && strings.TrimSpace(v) != "" {
+			result.Model = strings.TrimSpace(v)
+			break
+		}
+	}
+	if result.Model == "" {
+		for key, value := range row {
+			if strings.HasSuffix(key, ":Model") || strings.HasSuffix(key, ":CameraModelName") {
+				if v, ok := value.(string); ok && strings.TrimSpace(v) != "" {
+					result.Model = strings.TrimSpace(v)
+					break
+				}
+			}
+		}
+	}
+	for _, key := range []string{"ExifIFD:DateTimeOriginal", "XMP-exif:DateTimeOriginal", "Keys:CreationDate", "ExifIFD:CreateDate", "XMP-xmp:CreateDate", "QuickTime:CreateDate"} {
+		value, _ := row[key].(string)
+		if strings.HasPrefix(key, "ExifIFD:") && len(value) == 19 {
+			if offset, ok := row["ExifIFD:OffsetTimeOriginal"].(string); ok {
+				value += offset
+			}
+		}
+		if t, ok := Parse(value); ok {
+			result.Date = t
+			return result, nil
+		}
+	}
+	return result, nil
+}
+func Read(ctx context.Context, path string) (time.Time, string, error) {
+	m, err := Inspect(ctx, path)
+	return m.Date, m.FileType, err
+}
+func Resolve(ctx context.Context, path string, modified time.Time) (time.Time, string) {
+	if Eligible(path) {
+		if t, _, e := Read(ctx, path); e == nil && !t.IsZero() {
+			return t, "metadata"
+		}
+	}
+	if t, ok := FromName(path); ok {
+		return t, "filename"
+	}
+	return modified, "modtime"
+}
+func Manual(day string, previous time.Time, path string) time.Time {
+	if previous.IsZero() {
+		previous, _ = FromName(path)
+	}
+	loc := Location()
+	if !previous.IsZero() {
+		loc = previous.Location()
+	}
+	t, _ := time.ParseInLocation("2006-01-02", day, loc)
+	return time.Date(t.Year(), t.Month(), t.Day(), previous.Hour(), previous.Minute(), previous.Second(), 0, loc)
+}
+
+// Write must only receive a private copy. In-place writing preserves journal identity.
+func Write(ctx context.Context, path string, date time.Time) error {
+	_, typ, e := Read(ctx, path)
+	if e != nil {
+		return importerr.Wrap(importerr.MetadataRead, e)
+	}
+	stamp := date.Format("2006:01:02 15:04:05")
+	args := []string{"-overwrite_original_in_place", "-P"}
+	switch typ {
+	case "JPEG", "DNG", "ARW":
+		args = append(args, "-EXIF:DateTimeOriginal="+stamp, "-EXIF:CreateDate="+stamp, "-EXIF:OffsetTimeOriginal="+date.Format("-07:00"), "-XMP-exif:DateTimeOriginal="+date.Format("2006:01:02 15:04:05-07:00"), "-XMP-xmp:CreateDate="+date.Format("2006:01:02 15:04:05-07:00"))
+	case "MP4", "MOV":
+		args = append(args, "-QuickTime:CreateDate="+date.UTC().Format("2006:01:02 15:04:05"), "-QuickTime:TrackCreateDate="+date.UTC().Format("2006:01:02 15:04:05"), "-QuickTime:MediaCreateDate="+date.UTC().Format("2006:01:02 15:04:05"), "-Keys:CreationDate="+date.Format("2006:01:02 15:04:05-07:00"), "-XMP-exif:DateTimeOriginal="+date.Format("2006:01:02 15:04:05-07:00"))
+	default:
+		return importerr.Wrap(importerr.MetadataUnsupported, fmt.Errorf("formato %s sem suporte à gravação de data", typ))
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	if b, e := exec.CommandContext(ctx, "exiftool", append(args, path)...).CombinedOutput(); e != nil {
+		if ctx.Err() != nil {
+			e = ctx.Err()
+		}
+		return importerr.Wrap(importerr.MetadataWrite, fmt.Errorf("ExifTool: %s: %w", strings.TrimSpace(string(b)), e))
+	}
+	got, _, e := Read(ctx, path)
+	if e != nil || got.IsZero() || !got.Equal(date) {
+		return importerr.New(importerr.MetadataMismatch, "data gravada não pôde ser verificada")
+	}
+	return nil
+}

@@ -2,39 +2,79 @@
 
 Uma maneira facil de organizar suas filmagens. Copie tudo para uma pasta e o TakeSort se encarrega de organizar os arquivos para voce.
 
-Monitora a pasta `/media/temp` e move cada arquivo para `/media/{YYYY}/{YYYY-MM-DD}/` conforme o tipo:
+Monitora a pasta `/media/temp` e organiza os arquivos em `/media/{YYYY}/{YYYY-MM-DD}/`.
+A mesma regra vale para a importação default, custom e automática, dentro de cada grupo:
 
+| Conteúdo do grupo | Vídeos | Fotos JPEG | RAW | Áudios | Proxies |
+|-------------------|--------|------------|-----|--------|---------|
+| Fotos e vídeos | `videos/` | `photo/` | `photo/raw/` | `audio/` | `videos/proxy/` |
+| Vídeos, sem fotos | Raiz | — | — | `audio/` | `proxy/` |
+| Fotos, sem vídeos | — | Raiz | `raw/` | `audio/` | — |
+| Somente áudio | — | — | — | Raiz | — |
 
-| Extensao | Destino |
-|----------|---------|
-| `.mp4` | `{YYYY-MM-DD}/` |
-| `.jpg` | `{YYYY-MM-DD}/photos/jpeg/` |
-| `.dng` | `{YYYY-MM-DD}/photos/raw/` |
-| `.wav` | `{YYYY-MM-DD}/audio/` |
-| `.lrf`, `.lrv` | `{YYYY-MM-DD}/proxy/` |
-| `.thm`, `.srt` | Deletado |
+No modo custom disponivel atravéz interface web, `MM-DD` e `câmera` ficam antes dessa organização quando selecionados.
+Proxies contam como vídeos e recebem extensão `.mp4`.
+Arquivos `.thm` e `.srt` são excluídos.
+
+Ao importar novos arquivos para uma pasta existente, a aplicação pode reorganizar os arquivos que ele já importou. Por exemplo: se um dia tinha apenas vídeos e você adicionar fotos, os vídeos vão para `videos/` e as fotos para `photo/`. Na web, essas mudanças aparecem na revisão antes de confirmar. Arquivos sem registro no histórico ficam sem alteração
+
+A pasta `/media/temp/app` guarda os dados da aplicação:
+
+- `state/`: histórico de importações, fila da web e registros para retomar movimentações interrompidas.
+- `previews/`: miniaturas dos arquivos. São apagadas após a importação concluir com sucesso, desde que nenhum arquivo pendente ou com falha ainda precise delas.
+
+O TakeSort não executa importação e limpezas automáticas dentro de `temp/app`.
+
 
 ## Docker Compose
+
+Uma única imagem pública roda os dois modos. Sem argumentos, inicia a versão web. Use `-mode no-web` para o automático. Ambos leem `/media/temp` e organizam em `/media`.
+
+### Versão web
 ```yaml
 services:
-  takesort:
-    image: pedropinn/takesort:latest
-    user: "3000:3000"
+  takesort-web:
+    image: pedropinn/takesort:dev-latest
+    ports:
+      - "8080:8080"
     volumes:
       - /mnt/hdd/media/videos:/media
     environment:
-      - TAKESORT_DEBOUNCE_INTERVAL=2s
-      - TAKESORT_LOG_LEVEL=info
+      TZ: America/Sao_Paulo
+      TAKESORT_DEBOUNCE_INTERVAL: 2s
+      TAKESORT_LOG_LEVEL: info
     restart: unless-stopped
 ```
 
-## Configuracao
+### Versão automática
 
-| Variavel | Default | Descricao |
-|----------|---------|-----------|
+```yaml
+services:
+  takesort:
+    image: pedropinn/takesort:dev-latest
+    command: ["-mode", "no-web"]
+    volumes:
+      - /mnt/hdd/media/videos:/media
+    environment:
+      TZ: America/Sao_Paulo
+      TAKESORT_DEBOUNCE_INTERVAL: 2s
+      TAKESORT_LOG_LEVEL: info
+    restart: unless-stopped
+```
+
+## Configuração
+
+| Variável | Padrão | Descrição |
+|----------|--------|-----------|
 | `TAKESORT_WATCH_DIR` | `/media/temp` | Pasta monitorada para novos arquivos |
 | `TAKESORT_MEDIA_DIR` | `/media` | Pasta raiz para arquivos organizados |
-| `TAKESORT_DEBOUNCE_INTERVAL` | `2s` | Tempo entre verificacoes de estabilidade do arquivo |
-| `TAKESORT_LOG_LEVEL` | `info` | Nivel de log (debug, info, warn, error) |
+| `TAKESORT_STATE_DIR` | `/media/temp/app/state` | Catálogo de importações, recuperação e fila; por padrão, acompanha `TAKESORT_WATCH_DIR` |
+| `TAKESORT_HTTP_ADDR` | `:8080` | Endereço HTTP da interface |
+| `TAKESORT_DEBOUNCE_INTERVAL` | `2s` | Intervalo entre verificações de estabilidade dos arquivos |
+| `TAKESORT_LOG_LEVEL` | `info` | Nível dos logs no modo automático (`debug`, `info`, `warn`, `error`) |
 
 Para melhor performance, monte watch e media no mesmo volume/filesystem para que `os.Rename` funcione sem copiar bytes.
+
+A interface é destinada à rede local, sem login. Para acesso externo, proteja-a com VPN ou proxy autenticado.
+
+A imagem unificada inclui ExifTool, FFmpeg e dados de fuso horário nos dois modos.

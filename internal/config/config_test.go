@@ -13,6 +13,7 @@ func TestLoad_DefaultValues(t *testing.T) {
 	t.Setenv("TAKESORT_DEBOUNCE_INTERVAL", "")
 	t.Setenv("TAKESORT_DEBOUNCE_CHECKS", "")
 	t.Setenv("TAKESORT_LOG_LEVEL", "")
+	t.Setenv("TAKESORT_STATE_DIR", "")
 	t.Setenv("TAKESORT_WATCH_DIR", "")
 	t.Setenv("TAKESORT_MEDIA_DIR", "")
 
@@ -21,6 +22,7 @@ func TestLoad_DefaultValues(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "/media/temp", cfg.WatchDir)
 	assert.Equal(t, "/media", cfg.MediaDir)
+	assert.Equal(t, "/media/temp/app/state", cfg.StateDir)
 	assert.Equal(t, "/media/temp/conflicts", cfg.ConflictsDir)
 	assert.Equal(t, "/media/temp/conflicts/errors", cfg.ErrorsDir)
 	assert.Equal(t, 2*time.Second, cfg.DebounceInterval)
@@ -95,4 +97,16 @@ func TestLoad_InvalidDebounceChecks_NonNumeric(t *testing.T) {
 
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "TAKESORT_DEBOUNCE_CHECKS")
+}
+
+func TestStateFollowsCustomInbox(t *testing.T) {
+	t.Setenv("TAKESORT_WATCH_DIR", "/custom/input")
+	t.Setenv("TAKESORT_STATE_DIR", "")
+	cfg, err := config.Load()
+	require.NoError(t, err)
+	assert.Equal(t, "/custom/input/app/state", cfg.StateDir)
+	t.Setenv("TAKESORT_STATE_DIR", "/legacy/state")
+	cfg, err = config.Load()
+	require.NoError(t, err)
+	assert.Equal(t, "/legacy/state", cfg.StateDir)
 }
