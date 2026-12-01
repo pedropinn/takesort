@@ -49,7 +49,9 @@ func TestRealJPEG(t *testing.T) {
 	if e = jpeg.Encode(f, img, nil); e != nil {
 		t.Fatal(e)
 	}
-	f.Close()
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
 	ctx := context.Background()
 	stamp, source := Resolve(ctx, src, time.Now())
 	if source != "filename" {
@@ -70,7 +72,9 @@ func TestRealJPEG(t *testing.T) {
 	}
 	after, _ := os.Open(dst)
 	decoded, e := jpeg.Decode(after)
-	after.Close()
+	if err := after.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -98,7 +102,9 @@ func TestUnsupportedFallback(t *testing.T) {
 	root := t.TempDir()
 	src := filepath.Join(root, "bad.JPG")
 	data := []byte("unsupported bytes")
-	os.WriteFile(src, data, 0600)
+	if err := os.WriteFile(src, data, 0600); err != nil {
+		t.Fatal(err)
+	}
 	dst := filepath.Join(root, "out.jpg")
 	warning, e := Import(context.Background(), src, dst, time.Now())
 	if e != nil || warning == "" {
@@ -108,7 +114,9 @@ func TestUnsupportedFallback(t *testing.T) {
 	if string(got) != string(data) {
 		t.Fatal("changed fallback bytes")
 	}
-	os.WriteFile(src, data, 0600)
+	if err := os.WriteFile(src, data, 0600); err != nil {
+		t.Fatal(err)
+	}
 	if _, e = Import(context.Background(), src, dst, time.Now()); e == nil {
 		t.Fatal("overwrote destination")
 	}

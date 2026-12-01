@@ -24,8 +24,12 @@ func TestTransformedImportAndRestart(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	jpeg.Encode(img, image.NewRGBA(image.Rect(0, 0, 4, 4)), nil)
-	img.Close()
+	if err := jpeg.Encode(img, image.NewRGBA(image.Rect(0, 0, 4, 4)), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := img.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if e = s.scan(); e != nil {
 		t.Fatal(e)
 	}
@@ -84,8 +88,12 @@ func TestTransformedRecovery(t *testing.T) {
 	s := service(t)
 	src := filepath.Join(s.input, "CAM_20261119105342_0077_D.JPG")
 	img, _ := os.Create(src)
-	jpeg.Encode(img, image.NewRGBA(image.Rect(0, 0, 4, 4)), nil)
-	img.Close()
+	if err := jpeg.Encode(img, image.NewRGBA(image.Rect(0, 0, 4, 4)), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := img.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if e := s.scan(); e != nil {
 		t.Fatal(e)
 	}

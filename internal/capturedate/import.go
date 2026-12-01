@@ -15,7 +15,7 @@ func hash(path string) ([32]byte, error) {
 	if e != nil {
 		return [32]byte{}, importerr.Wrap(importerr.SourceOpen, e)
 	}
-	defer b.Close()
+	defer func() { _ = b.Close() }()
 	h := sha256.New()
 	_, e = io.Copy(h, b)
 	var sum [32]byte
@@ -27,7 +27,7 @@ func copyFile(src, dst string) error {
 	if e != nil {
 		return importerr.Wrap(importerr.SourceOpen, e)
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }()
 	out, e := os.OpenFile(dst, os.O_WRONLY|os.O_TRUNC, 0640)
 	if e != nil {
 		return importerr.Wrap(importerr.DestinationOpen, e)
@@ -65,8 +65,10 @@ func Import(ctx context.Context, src, dst string, date time.Time) (warning strin
 		return "", importerr.Wrap(importerr.DestinationOpen, err)
 	}
 	temp := file.Name()
-	file.Close()
-	defer os.Remove(temp)
+	defer func() { _ = os.Remove(temp) }()
+	if err = file.Close(); err != nil {
+		return "", importerr.Wrap(importerr.FileClose, err)
+	}
 	if err = copyFile(src, temp); err != nil {
 		return "", importerr.Wrap(importerr.TemporaryRemove, err)
 	}
@@ -97,7 +99,7 @@ func Import(ctx context.Context, src, dst string, date time.Time) (warning strin
 	}
 	identity, e := out.Stat()
 	if e != nil {
-		out.Close()
+		_ = out.Close()
 		return warning, importerr.Wrap(importerr.FileClose, e)
 	}
 	cleanup := func() {
@@ -107,12 +109,15 @@ func Import(ctx context.Context, src, dst string, date time.Time) (warning strin
 	}
 	in, e := os.Open(temp)
 	if e != nil {
-		out.Close()
+		_ = out.Close()
 		cleanup()
 		return warning, importerr.Wrap(importerr.FileClose, e)
 	}
 	_, err = io.Copy(out, in)
-	in.Close()
+	readClose := in.Close()
+	if err == nil {
+		err = readClose
+	}
 	if err == nil {
 		err = out.Sync()
 	}

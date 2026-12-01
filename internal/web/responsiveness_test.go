@@ -22,7 +22,12 @@ func TestSlowMetadataDoesNotBlockFilesAfterReload(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	done := make(chan struct{})
 	go func() { s.metadataOne(context.Background()); close(done) }()
-	defer func() { os.WriteFile(release, nil, 0600); <-done }()
+	defer func() {
+		if err := os.WriteFile(release, nil, 0600); err != nil {
+			t.Error(err)
+		}
+		<-done
+	}()
 	deadline := time.Now().Add(time.Second)
 	for {
 		if _, err := os.Stat(started); err == nil {
@@ -65,7 +70,9 @@ func TestPrepareDatesDoesNotBlockQueueAndHonorsMetadata(t *testing.T) {
 	f := add(t, s, "CAM_20261119105342_0077_D.JPG")
 	bin := t.TempDir()
 	script := "#!/bin/sh\nprintf '%s' '[{\"ExifIFD:DateTimeOriginal\":\"2024:02:03 12:34:56\",\"File:FileType\":\"JPEG\"}]'\n"
-	os.WriteFile(filepath.Join(bin, "exiftool"), []byte(script), 0750)
+	if err := os.WriteFile(filepath.Join(bin, "exiftool"), []byte(script), 0750); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if err := s.prepareDates(context.Background(), []string{f.ID}); err != nil {
 		t.Fatal(err)

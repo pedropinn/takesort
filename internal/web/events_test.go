@@ -16,7 +16,9 @@ func TestSSEAndFailurePersistence(t *testing.T) {
 	f := add(t, s, "bad.wav")
 	f.Status = "queued"
 	s.enrollProgress([]string{f.ID})
-	s.save()
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
 	server := httptest.NewServer(s.Handler())
 	defer server.Close()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -26,7 +28,11 @@ func TestSSEAndFailurePersistence(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer response.Body.Close()
+	defer func() {
+		if err := response.Body.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	scanner := bufio.NewScanner(response.Body)
 	if !scanner.Scan() || len(scanner.Text()) < 6 {
 		t.Fatal("missing initial event")
@@ -35,7 +41,9 @@ func TestSSEAndFailurePersistence(t *testing.T) {
 	f.Error = "permission"
 	f.ErrorDetails = importerr.Details(importerr.Wrap(importerr.SourceOpen, importerr.New(importerr.SourceChanged, "changed")))
 	s.finishProgress(f)
-	s.save()
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
 	updates := make(chan bool, 1)
 	go func() {
 		for scanner.Scan() {

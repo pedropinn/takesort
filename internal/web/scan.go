@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pinn/takesort/internal/capturedate"
 	"github.com/pinn/takesort/internal/classifier"
 )
 
@@ -129,13 +128,6 @@ func (s *Service) scan() error {
 	}
 	s.identify()
 	return s.save()
-}
-func metadata(ctx context.Context, path string) string {
-	m, err := capturedate.Inspect(ctx, path)
-	if err != nil {
-		return ""
-	}
-	return m.Model
 }
 
 var dji360Name = regexp.MustCompile(`(?i)^CAM_[0-9]{14}_[0-9]+_D\.(JPG|LRF|WAV|OSV)$`)

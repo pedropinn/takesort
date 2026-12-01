@@ -22,17 +22,23 @@ func TestPreviewPairsShareAndInvalidate(t *testing.T) {
 	}
 	old := previewKey(raw)
 	jpg.Modified = jpg.Modified.Add(time.Second)
-	s.save()
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
 	if previewKey(raw) == old || previewKey(raw) != previewKey(jpg) {
 		t.Fatal("JPG modification did not invalidate pair")
 	}
 	jpg.Status = "unstable"
-	s.save()
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
 	if raw.PreviewSourceID != "" || previewKey(raw) == previewKey(jpg) {
 		t.Fatal("unstable JPG used")
 	}
 	jpg.Status = "missing"
-	s.save()
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
 	if raw.PreviewSourceID != "" {
 		t.Fatal("missing JPG used")
 	}
@@ -111,9 +117,19 @@ printf jpeg > "$out"
 	var wg sync.WaitGroup
 	for _, f := range []File{*a, *b, *c} {
 		wg.Add(1)
-		go func(f File) { defer wg.Done(); s.ensurePreview(ctx, f, false) }(f)
+		go func(f File) {
+			defer wg.Done()
+			if _, _, err := s.ensurePreview(ctx, f, false); err != nil {
+				t.Error(err)
+			}
+		}(f)
 	}
-	defer func() { os.WriteFile(release, nil, 0600); wg.Wait() }()
+	defer func() {
+		if err := os.WriteFile(release, nil, 0600); err != nil {
+			t.Error(err)
+		}
+		wg.Wait()
+	}()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		files, _ := filepath.Glob(filepath.Join(s.data, "previews", "*.started"))
@@ -143,7 +159,9 @@ func TestRawPreviewScaledAndOriented(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = jpeg.Encode(out, image.NewRGBA(image.Rect(0, 0, 1200, 800)), nil)
-	out.Close()
+	if err := out.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +175,11 @@ func TestRawPreviewScaledAndOriented(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() {
+		if err := f.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	dimensions, err := jpeg.DecodeConfig(f)
 	if err != nil {
 		t.Fatal(err)

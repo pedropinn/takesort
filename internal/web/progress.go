@@ -148,9 +148,10 @@ func (s *Service) refreshProgress() {
 			view.Total.Count++
 			view.Total.Bytes += e.Size
 			amount := &view.Remaining
-			if e.Status == "done" {
+			switch e.Status {
+			case "done":
 				amount = &view.Done
-			} else if e.Status == "error" {
+			case "error":
 				amount = &view.Failed
 			}
 			amount.Count++

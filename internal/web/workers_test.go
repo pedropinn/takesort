@@ -74,7 +74,14 @@ printf jpeg > "$out"
 	metadataDone := make(chan struct{})
 	go func() { s.previewWorker(ctx); close(previewDone) }()
 	go func() { s.metadataWorker(ctx); close(metadataDone) }()
-	defer func() { cancel(); os.WriteFile(release, nil, 0600); <-previewDone; <-metadataDone }()
+	defer func() {
+		cancel()
+		if err := os.WriteFile(release, nil, 0600); err != nil {
+			t.Error(err)
+		}
+		<-previewDone
+		<-metadataDone
+	}()
 	waitFile(t, started)
 	deadline := time.Now().Add(2 * time.Second)
 	for {
@@ -100,7 +107,9 @@ printf jpeg > "$out"
 	s.mu.Unlock()
 	result := make(chan error, 1)
 	go func() { _, _, err := s.ensurePreview(context.Background(), copy, false); result <- err }()
-	os.WriteFile(release, nil, 0600)
+	if err := os.WriteFile(release, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case err := <-result:
 		if err != nil {

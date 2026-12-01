@@ -16,7 +16,9 @@ func TestMetadataRetryAndPersistence(t *testing.T) {
 	bin := t.TempDir()
 	calls := filepath.Join(bin, "calls")
 	script := "#!/bin/sh\nprintf x >> '" + calls + "'\nexit 1\n"
-	os.WriteFile(filepath.Join(bin, "exiftool"), []byte(script), 0750)
+	if err := os.WriteFile(filepath.Join(bin, "exiftool"), []byte(script), 0750); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	now := time.Now()
 	s.now = func() time.Time { return now }
@@ -46,7 +48,9 @@ func TestUnifiedMetadataAndRefreshModes(t *testing.T) {
 	bin := t.TempDir()
 	calls := filepath.Join(bin, "calls")
 	script := "#!/bin/sh\nprintf x >> '" + calls + "'\nprintf '%s' '[{\"IFD0:Model\":\"ZV-E10\",\"ExifIFD:DateTimeOriginal\":\"2024:02:03 12:34:56\"}]'\n"
-	os.WriteFile(filepath.Join(bin, "exiftool"), []byte(script), 0750)
+	if err := os.WriteFile(filepath.Join(bin, "exiftool"), []byte(script), 0750); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	s.metadataOne(context.Background())
 	if f.Model != "ZV-E10" || f.Date != "2024-02-03" {
@@ -63,12 +67,16 @@ func TestUnifiedMetadataAndRefreshModes(t *testing.T) {
 	if !f.MetadataRead || f.PreviewKey != key {
 		t.Fatal("new invalidated cache")
 	}
-	s.refreshMode("metadata")
+	if err := s.refreshMode("metadata"); err != nil {
+		t.Fatal(err)
+	}
 	if f.MetadataRead || f.Model != "ZV-E10" || f.PreviewKey != key {
 		t.Fatal("metadata mode erased known model or preview")
 	}
 	s.metadataOne(context.Background())
-	s.refreshMode("all")
+	if err := s.refreshMode("all"); err != nil {
+		t.Fatal(err)
+	}
 	if f.PreviewKey == key {
 		t.Fatal("all failed to invalidate previews")
 	}
@@ -83,15 +91,21 @@ func TestUnifiedMetadataAndRefreshModes(t *testing.T) {
 func TestPreviewBudgetDoesNotClearAll(t *testing.T) {
 	s := service(t)
 	cache := filepath.Join(s.data, "previews")
-	os.MkdirAll(cache, 0750)
+	if err := os.MkdirAll(cache, 0750); err != nil {
+		t.Fatal(err)
+	}
 	a := filepath.Join(cache, "a.jpg")
 	b := filepath.Join(cache, "b.jpg")
 	c := filepath.Join(cache, "c.jpg")
 	for _, path := range []string{a, b, c} {
-		os.WriteFile(path, []byte("12345"), 0640)
+		if err := os.WriteFile(path, []byte("12345"), 0640); err != nil {
+			t.Fatal(err)
+		}
 	}
 	old := time.Now().Add(-time.Hour)
-	os.Chtimes(a, old, old)
+	if err := os.Chtimes(a, old, old); err != nil {
+		t.Fatal(err)
+	}
 	s.previewLimit = 10
 	s.trimPreviews(cache, c)
 	if _, e := os.Stat(a); !os.IsNotExist(e) {
@@ -109,7 +123,9 @@ func TestUnavailablePreviewCachedAcrossRestart(t *testing.T) {
 	f := add(t, s, "bad.JPG")
 	bin := t.TempDir()
 	calls := filepath.Join(bin, "calls")
-	os.WriteFile(filepath.Join(bin, "ffmpeg"), []byte("#!/bin/sh\nprintf x >> '"+calls+"'\nexit 1\n"), 0750)
+	if err := os.WriteFile(filepath.Join(bin, "ffmpeg"), []byte("#!/bin/sh\nprintf x >> '"+calls+"'\nexit 1\n"), 0750); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	request := func(service *Service) {
 		w := httptest.NewRecorder()
@@ -129,7 +145,9 @@ func TestUnavailablePreviewCachedAcrossRestart(t *testing.T) {
 	if string(data) != "x" {
 		t.Fatal("repeated unavailable generation", string(data))
 	}
-	s.refreshMode("all")
+	if err := s.refreshMode("all"); err != nil {
+		t.Fatal(err)
+	}
 	request(s)
 	data, _ = os.ReadFile(calls)
 	if string(data) != "xx" {
@@ -142,7 +160,9 @@ func TestLegacyMetadataCycleMigration(t *testing.T) {
 	f := add(t, s, "legacy.JPG")
 	f.MetadataCycle = 0
 	s.state.MetadataCycle = 0
-	s.save()
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
 	loaded, err := Open(s.input, s.media, s.data, time.Second, 1)
 	if err != nil {
 		t.Fatal(err)

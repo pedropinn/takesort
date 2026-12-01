@@ -176,9 +176,13 @@ func (s *Service) ensureOwnPreview(ctx context.Context, file File, background bo
 		return "", true, err
 	}
 	name := temp.Name() + ".jpg"
-	temp.Close()
-	os.Remove(temp.Name())
-	defer os.Remove(name)
+	defer func() { _ = os.Remove(temp.Name()); _ = os.Remove(name) }()
+	if err = temp.Close(); err != nil {
+		return "", true, err
+	}
+	if err = os.Remove(temp.Name()); err != nil {
+		return "", true, err
+	}
 	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -255,7 +259,7 @@ func (s *Service) trimPreviews(cache, keep string) {
 		}
 		path := filepath.Join(cache, e.Name())
 		if strings.HasSuffix(path, ".missing") && time.Since(st.ModTime()) > 15*time.Minute {
-			os.Remove(path)
+			_ = os.Remove(path)
 			continue
 		}
 		list = append(list, entry{path, st.Size(), st.ModTime(), live[strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))]})

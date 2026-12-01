@@ -47,13 +47,17 @@ func TestProgressSessionAccounting(t *testing.T) {
 	s.finishProgress(b)
 	trash.Status = "done"
 	s.finishProgress(trash)
-	s.save()
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
 	final := view(s)
 	if final.Active || final.Done.Count != 1 || final.Failed.Count != 1 || final.Discarded.Count != 1 || final.Total.Bytes != a.Size+b.Size {
 		t.Fatal(final)
 	}
 	b.Status = "pending"
-	s.save()
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
 	if view(s).Failed.Count != 1 {
 		t.Fatal("later edits erased attempt result")
 	}
@@ -66,7 +70,9 @@ func TestProgressSessionAccounting(t *testing.T) {
 	}
 	a.Status = "queued"
 	s.enrollProgress([]string{a.ID})
-	s.save()
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
 	if p := view(s); p.ID == initial.ID || p.Total.Count != 1 {
 		t.Fatal(p)
 	}
@@ -76,7 +82,9 @@ func TestProgressEndpointAndDismiss(t *testing.T) {
 	a := add(t, s, "a.wav")
 	a.Status = "queued"
 	s.enrollProgress([]string{a.ID})
-	s.save()
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
 	handler := s.Handler()
 	s.mu.Lock()
 	ready := make(chan ImportProgress, 1)
@@ -84,7 +92,9 @@ func TestProgressEndpointAndDismiss(t *testing.T) {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest("GET", "/api/import-progress", nil))
 		var p ImportProgress
-		json.Unmarshal(w.Body.Bytes(), &p)
+		if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil {
+			t.Error(err)
+		}
 		ready <- p
 	}()
 	select {
@@ -108,7 +118,9 @@ func TestProgressEndpointAndDismiss(t *testing.T) {
 	}
 	a.Status = "done"
 	s.finishProgress(a)
-	s.save()
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
 	if dismiss() != 200 || view(s).Visible {
 		t.Fatal("cannot dismiss result")
 	}
@@ -125,7 +137,9 @@ func TestProgressMigrationAndRecovery(t *testing.T) {
 	a.Status = "queued"
 	b.Status = "moving"
 	old.Status = "done"
-	s.save()
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
 	reopened, e := Open(s.input, s.media, s.data, time.Second, 1)
 	if e != nil {
 		t.Fatal(e)
@@ -147,7 +161,9 @@ func TestProgressRealImport(t *testing.T) {
 	a.Status = "queued"
 	a.Destination = "out.wav"
 	s.enrollProgress([]string{a.ID})
-	s.save()
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
 	runWork(t, s)
 	p := view(s)
 	if p.Active || p.Done.Count != 1 || p.Done.Bytes != a.Size || p.Current.ID != "" {
@@ -174,12 +190,16 @@ func TestProgressDuringSlowRead(t *testing.T) {
 	f := add(t, s, "large.wav")
 	f.Status = "queued"
 	s.enrollProgress([]string{f.ID})
-	s.save()
+	if err := s.save(); err != nil {
+		t.Fatal(err)
+	}
 	ctx := phaseContext(s.contextFor(f), "copying", f.Size)
 	release := make(chan struct{})
 	finished := make(chan struct{})
 	go func() {
-		io.Copy(io.Discard, contextReader{ctx, &gatedProgressReader{release: release}})
+		if _, err := io.Copy(io.Discard, contextReader{ctx, &gatedProgressReader{release: release}}); err != nil {
+			t.Error(err)
+		}
 		close(finished)
 	}()
 	deadline := time.After(time.Second)
