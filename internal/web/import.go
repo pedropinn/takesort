@@ -17,7 +17,6 @@ import (
 
 	"github.com/pinn/takesort/internal/appdata"
 	"github.com/pinn/takesort/internal/capturedate"
-	"github.com/pinn/takesort/internal/classifier"
 	"github.com/pinn/takesort/internal/layout"
 )
 
@@ -85,6 +84,9 @@ func (s *Service) plan(o Options) ([]PlanItem, error) {
 			p.Error = "formato desconhecido: preservado para revisão"
 			p.ErrorDetails = importerr.Details(importerr.New(importerr.UnsupportedFormat, p.Error))
 		}
+		if f.SonyIssue != "" {
+			p.Error = f.SonyIssue
+		}
 		date := f.Date
 		if v := o.Dates[id]; v != "" {
 			date = v
@@ -128,6 +130,10 @@ func (s *Service) plan(o Options) ([]PlanItem, error) {
 			name := filepath.Base(f.Path)
 			if f.Kind == "proxy" {
 				name = strings.TrimSuffix(name, filepath.Ext(name)) + ".mp4"
+				if f.SonyOriginal != "" {
+					base := filepath.Base(f.SonyOriginal)
+					name = strings.TrimSuffix(base, filepath.Ext(base)) + "_proxy.mp4"
+				}
 			}
 			p.Group = dir
 			p.Destination = filepath.Join(dir, name)
@@ -376,7 +382,7 @@ func (s *Service) execute(f *File) (result error) {
 func (s *Service) persist(f *File) (result error) {
 	// Catalog verification can read large files; keep it outside the queue mutex.
 	if f.Status == "done" && f.LayoutGroup != "" && f.Destination != "DELETE" {
-		if err := s.layout.RegisterVerified(layout.Entry{ID: "web:" + f.ID, Group: f.LayoutGroup, Path: f.Destination, Kind: classifier.Classify(f.Path), Size: f.Size, Modified: f.Modified.UnixNano(), Digest: f.resultDigest()}); err != nil {
+		if err := s.layout.RegisterVerified(layout.Entry{ID: "web:" + f.ID, Group: f.LayoutGroup, Path: f.Destination, Kind: effectiveKind(f), Size: f.Size, Modified: f.Modified.UnixNano(), Digest: f.resultDigest()}); err != nil {
 			return err
 		}
 	}
@@ -427,6 +433,11 @@ func (s *Service) work() error {
 	// The mutex also serializes manual confirmation against deadline processing.
 	var next *File
 	for _, f := range s.state.Files {
+		if f.Kind == "trash" && f.Status == "queued" {
+			f.Status = "pending"
+			s.state.CleanupArmed = true
+			continue
+		}
 		if f.Status == "moving" {
 			next = f
 			break
@@ -459,12 +470,12 @@ func (s *Service) work() error {
 	}
 	ids := []string{}
 	for _, f := range s.state.Files {
-		if !f.ReviewRequired && (f.MetadataEdit == nil || f.MetadataEdit.Status != "error") && (!capturedate.Eligible(f.Path) || f.DateRead) && f.Status == "pending" && f.Kind != "unknown" && !f.Conflict && !s.now().Before(f.FirstSeen.Add(30*24*time.Hour)) {
+		if !f.ReviewRequired && (f.MetadataEdit == nil || f.MetadataEdit.Status != "error") && (!capturedate.Eligible(f.Path) || f.DateRead) && f.Status == "pending" && f.Kind != "unknown" && f.Kind != "trash" && !f.Conflict && !s.now().Before(f.FirstSeen.Add(30*24*time.Hour)) {
 			ids = append(ids, f.ID)
 		}
 	}
 	if len(ids) == 0 {
-		return nil
+		return s.finalCleanup()
 	}
 	plan, e := s.plan(Options{IDs: ids, Layout: "default"})
 	if e != nil {
@@ -493,6 +504,7 @@ func (s *Service) work() error {
 			queued = append(queued, p.ID)
 		}
 	}
+	s.state.CleanupArmed = true
 	s.enrollProgress(queued)
 	return s.save()
 }

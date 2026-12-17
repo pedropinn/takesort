@@ -3,7 +3,6 @@ package web
 import (
 	"context"
 	"github.com/pinn/takesort/internal/capturedate"
-	"github.com/pinn/takesort/internal/classifier"
 	"github.com/pinn/takesort/internal/importerr"
 	"github.com/pinn/takesort/internal/layout"
 	"os"
@@ -260,7 +259,7 @@ func (s *Service) validateQueuedDates() error {
 		}
 		if f.LayoutGroup != "" {
 			p := profiles[f.LayoutGroup]
-			p.Include(classifier.Classify(f.Path))
+			p.Include(effectiveKind(f))
 			profiles[f.LayoutGroup] = p
 		}
 	}
@@ -270,7 +269,7 @@ func (s *Service) validateQueuedDates() error {
 			if f.Status != "queued" || f.LayoutGroup != group {
 				continue
 			}
-			expected := filepath.Join(group, resolved.Folder(classifier.Classify(f.Path)), filepath.Base(f.Destination))
+			expected := filepath.Join(group, resolved.Folder(effectiveKind(f)), filepath.Base(f.Destination))
 			if stale[group] || err != nil || expected != f.Destination || f.ConfirmedMoves != "" && layout.Revision(moves) != f.ConfirmedMoves {
 				f.Status = "pending"
 				f.Error = "Destinos alterados após editar datas; revise novamente."

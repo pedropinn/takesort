@@ -252,15 +252,23 @@ func (s *Service) planHandler(confirm bool) http.HandlerFunc {
 				if item.Action == "delete" {
 					f.Destination = "DELETE"
 				}
-				f.Status = "queued"
+				if f.Kind == "trash" {
+					f.Status = "pending"
+				} else {
+					f.Status = "queued"
+				}
 				f.Error = ""
 				f.ErrorDetails = nil
 				f.ReviewRequired = false
 			}
 			ids := []string{}
 			for _, item := range p {
-				ids = append(ids, item.ID)
+				if s.state.Files[item.ID].Kind != "trash" {
+					ids = append(ids, item.ID)
+				}
 			}
+			s.state.CleanupArmed = true
+			s.state.CleanupError = ""
 			s.enrollProgress(ids)
 		}
 		s.state.Options = o

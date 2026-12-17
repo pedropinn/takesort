@@ -24,6 +24,9 @@ import (
 )
 
 type File struct {
+	SonyXML            string             `json:"sonyXML,omitempty"`
+	SonyIssue          string             `json:"sonyIssue,omitempty"`
+	SonyOriginal       string             `json:"sonyOriginal,omitempty"`
 	ReviewRequired     bool               `json:"reviewRequired,omitempty"`
 	ConfirmedDate      string             `json:"confirmedDate,omitempty"`
 	MetadataEdit       *DateEdit          `json:"metadataEdit,omitempty"`
@@ -95,6 +98,8 @@ type Notification struct {
 	Read    bool               `json:"read"`
 }
 type State struct {
+	CleanupArmed     bool             `json:"cleanupArmed,omitempty"`
+	CleanupError     string           `json:"cleanupError,omitempty"`
 	DateEditSequence uint64           `json:"dateEditSequence"`
 	MetadataCycle    uint64           `json:"metadataCycle"`
 	ImportSession    *ImportSession   `json:"importSession,omitempty"`

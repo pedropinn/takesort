@@ -32,7 +32,19 @@ var extMap = map[string]FileType{
 	".srt":  Trash,
 }
 
-// Classify returns the FileType for a given filename based on its extension.
+// ClassifyInput recognizes contextual camera files in an inbox copy.
+func ClassifyInput(filename string) FileType {
+	normalized := strings.ToLower(strings.ReplaceAll(filepath.ToSlash(filename), "\\", "/"))
+	if strings.Contains("/"+normalized, "/private/m4root/sub/") && strings.EqualFold(filepath.Ext(filename), ".mp4") {
+		return Proxy
+	}
+	if strings.Contains("/"+normalized, "/private/m4root/thmbnl/") {
+		return Trash
+	}
+	return Classify(filename)
+}
+
+// Classify returns the FileType based on the extension.
 func Classify(filename string) FileType {
 	ext := strings.ToLower(filepath.Ext(filename))
 	if ft, ok := extMap[ext]; ok {

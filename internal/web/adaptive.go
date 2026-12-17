@@ -1,7 +1,6 @@
 package web
 
 import (
-	"github.com/pinn/takesort/internal/classifier"
 	"github.com/pinn/takesort/internal/importerr"
 	"github.com/pinn/takesort/internal/layout"
 	"os"
@@ -14,12 +13,12 @@ func (s *Service) layoutSeeds() []layout.Entry {
 		if f.Status == "done" && f.Destination != "DELETE" && f.resultDigest() != "" {
 			group := f.LayoutGroup
 			if group == "" {
-				group = layout.LegacyGroup(f.Destination, classifier.Classify(f.Path))
+				group = layout.LegacyGroup(f.Destination, effectiveKind(f))
 			}
 			if group == "" {
 				continue
 			}
-			entries = append(entries, layout.Entry{ID: "web:" + f.ID, Group: group, Path: f.Destination, Kind: classifier.Classify(f.Path), Digest: f.resultDigest()})
+			entries = append(entries, layout.Entry{ID: "web:" + f.ID, Group: group, Path: f.Destination, Kind: effectiveKind(f), Digest: f.resultDigest()})
 		}
 	}
 	return entries
@@ -31,7 +30,7 @@ func (s *Service) adaptivePlan(items []PlanItem) ([]PlanItem, error) {
 		selected[item.ID] = true
 		if item.Action == "move" {
 			p := profiles[item.Group]
-			p.Include(classifier.Classify(item.Source))
+			p.Include(s.itemKind(item.ID, item.Source))
 			profiles[item.Group] = p
 		}
 	}
@@ -71,7 +70,7 @@ func (s *Service) adaptivePlan(items []PlanItem) ([]PlanItem, error) {
 		delete(warnings, item.Group)
 		item.Moves = moves[item.Group]
 		item.LayoutRevision = layout.Revision(item.Moves)
-		item.Destination = filepath.Join(item.Group, item.Profile.Folder(classifier.Classify(item.Source)), filepath.Base(item.Destination))
+		item.Destination = filepath.Join(item.Group, item.Profile.Folder(s.itemKind(item.ID, item.Source)), filepath.Base(item.Destination))
 		full, err := s.destinationPath(item.Destination)
 		if err == nil {
 			if _, e := os.Lstat(full); e == nil {

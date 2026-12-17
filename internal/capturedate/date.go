@@ -65,7 +65,7 @@ type Metadata struct {
 func Inspect(ctx context.Context, path string) (Metadata, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	b, e := exec.CommandContext(ctx, "exiftool", "-j", "-G1", "-s", "-api", "QuickTimeUTC=1", "-DateTimeOriginal", "-CreateDate", "-CreationDate", "-OffsetTimeOriginal", "-FileType", "-Make", "-Model", "-CameraModelName", path).Output()
+	b, e := exec.CommandContext(ctx, "exiftool", "-j", "-G1", "-s", "-api", "QuickTimeUTC=1", "-DateTimeOriginal", "-CreateDate", "-CreationDate", "-OffsetTimeOriginal", "-FileType", "-Make", "-Model", "-CameraModelName", "-DeviceModelName", "-CreationDateValue", path).Output()
 	if e != nil {
 		if ctx.Err() != nil {
 			e = ctx.Err()
@@ -92,7 +92,7 @@ func Inspect(ctx context.Context, path string) (Metadata, error) {
 	}
 	if result.Model == "" {
 		for key, value := range row {
-			if strings.HasSuffix(key, ":Model") || strings.HasSuffix(key, ":CameraModelName") {
+			if strings.HasSuffix(key, ":Model") || strings.HasSuffix(key, ":CameraModelName") || strings.HasSuffix(key, ":DeviceModelName") {
 				if v, ok := value.(string); ok && strings.TrimSpace(v) != "" {
 					result.Model = strings.TrimSpace(v)
 					break
@@ -100,7 +100,7 @@ func Inspect(ctx context.Context, path string) (Metadata, error) {
 			}
 		}
 	}
-	for _, key := range []string{"ExifIFD:DateTimeOriginal", "XMP-exif:DateTimeOriginal", "Keys:CreationDate", "ExifIFD:CreateDate", "XMP-xmp:CreateDate", "QuickTime:CreateDate"} {
+	for _, key := range []string{"ExifIFD:DateTimeOriginal", "XMP-exif:DateTimeOriginal", "Keys:CreationDate", "XML:CreationDateValue", "ExifIFD:CreateDate", "XMP-xmp:CreateDate", "QuickTime:CreateDate"} {
 		value, _ := row[key].(string)
 		if strings.HasPrefix(key, "ExifIFD:") && len(value) == 19 {
 			if offset, ok := row["ExifIFD:OffsetTimeOriginal"].(string); ok {

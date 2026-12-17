@@ -16,7 +16,7 @@ import (
 )
 
 func kind(path string) string {
-	switch classifier.Classify(path) {
+	switch classifier.ClassifyInput(path) {
 	case classifier.Video:
 		return "videos"
 	case classifier.PhotoJPEG, classifier.PhotoRAW:
@@ -40,12 +40,6 @@ func (s *Service) scan() error {
 			return nil
 		}
 		if appdata.Contains(path, appdata.Root(s.input)) {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if strings.HasPrefix(d.Name(), ".") {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -81,6 +75,7 @@ func (s *Service) scan() error {
 			}
 		}
 		if old != nil {
+			old.Kind = kind(path)
 			if old.MetadataEdit != nil && (old.MetadataEdit.Status == "queued" || old.MetadataEdit.Status == "writing") {
 				return nil
 			}
@@ -105,14 +100,21 @@ func (s *Service) scan() error {
 			if obs.Count >= s.checks && st.Size() > 0 && (old.Status == "unstable" || old.Status == "missing") {
 				old.Status = "pending"
 			}
+			if old.Kind == "unknown" || old.Kind == "trash" {
+				old.MetadataRead, old.DateRead = true, true
+				old.MetadataErrors = nil
+			}
 			refreshDate(old)
 			return nil
 		}
-		if obs.Count < s.checks || st.Size() == 0 {
+		if obs.Count < s.checks || (st.Size() == 0 && kind(path) != "unknown" && kind(path) != "trash") {
 			return nil
 		}
 		date, source := automaticDate(rel, st.ModTime())
 		f := &File{ID: newID(), Path: rel, Size: st.Size(), Modified: st.ModTime(), FirstSeen: s.now(), Date: date, DateSource: source, Kind: kind(path), Status: "pending"}
+		if f.Kind == "unknown" || f.Kind == "trash" {
+			f.MetadataRead, f.DateRead = true, true
+		}
 		s.enrollMetadata(f)
 		s.state.Files[f.ID] = f
 		return nil
@@ -136,6 +138,7 @@ func (s *Service) scan() error {
 			}
 		}
 	}
+	s.associateSony()
 	s.identify()
 	return s.save()
 }

@@ -23,7 +23,7 @@ function scheduleDayProgress() {
 }
 function hasPreview(file) { return ["photos", "videos", "proxy"].includes(file.kind); }
 function previewKey(file) { return file.previewKey || `${file.id}:${file.modified}`; }
-function cameraLabel(file) {return (!file.metadataRead || (!file.dateRead && ["photos","videos","proxy"].includes(file.kind))) ? (file.camera ? `${file.camera} · Verificando metadados…` : "Verificando metadados…") : file.camera || "Câmera não identificada";}
+function cameraLabel(file) {if (["unknown", "trash"].includes(file.kind)) return "Arquivo auxiliar"; return (!file.metadataRead || (!file.dateRead && ["photos","videos","proxy"].includes(file.kind))) ? (file.camera ? `${file.camera} · Verificando metadados…` : "Verificando metadados…") : file.camera || "Câmera não identificada";}
 function previewFor(file) {
   const key = previewKey(file);
   if (previews.has(key)) {
@@ -90,7 +90,7 @@ function report(message, isError = true) {
   syncPage();
 }
 function invalidate() { ++planVersion; planned = null; $("review").hidden = true; $("custom-controls").hidden = false; }
-function eligible(file) { return ["pending", "error"].includes(file.status); }
+function eligible(file) { return !["unknown", "trash"].includes(file.kind) && ["pending", "error"].includes(file.status); }
 function chosenFiles() { return Object.values(state.files).filter(f => selected.has(f.id) && eligible(f)); }
 function chosenDays() { return [...new Set(chosenFiles().map(f => f.date))].sort(); }
 function syncSelection() {
@@ -134,7 +134,10 @@ async function load(initial = false) {
   }
   const firstLoad = !filesLoaded;
   loadError = null; loadRetryAt = 0; loadRetryDelay = 3000; filesLoaded = true;
+  const previousCleanupError = state.cleanupError;
   state = latest;
+  if (state.cleanupError) report(state.cleanupError);
+  else if (previousCleanupError && $("notice").textContent === previousCleanupError) { $("notice").textContent = ""; $("notice").classList.remove("error"); }
   selected = new Set([...selected].filter(id => state.files[id] && eligible(state.files[id])));
   if (initial || firstLoad) {
     if (!state.options.custom && state.options.layout === "default") defaultDescriptions = state.options.descriptions || {};
@@ -186,9 +189,13 @@ function render() {
       for (const file of group) {
         const card = el("div", undefined, "file"), label = el("label");
         label.append(selectionBox([file]), el("span", file.path)); card.append(label);
+        if (file.sonyOriginal) card.append(el("small", `Original Sony: ${file.sonyOriginal}`));
+        if (file.sonyXML) card.append(el("small", `Metadados Sony: ${file.sonyXML}`));
+        if (file.sonyIssue) card.append(el("p", file.sonyIssue, "error"));
+        if (["unknown", "trash"].includes(file.kind)) card.append(el("small", "Limpeza ao final de todas as importações, após conferência dos XMLs."));
         card.append(previewFor(file), el("small", `${formatSize(file.size)} · ${statuses[file.status] || file.status}`));
         const remaining = Math.max(0, Math.ceil((new Date(file.firstSeen).getTime() + 30 * 86400000 - Date.now()) / 86400000));
-        card.append(el("small", `${remaining} dias até importação padrão · ${file.cameraSource || "sem identificação"}`));
+        if (!["unknown", "trash"].includes(file.kind)) card.append(el("small", `${remaining} dias até importação padrão · ${file.cameraSource || "sem identificação"}`));
         if (file.conflict) card.append(el("p", "Câmeras divergentes na associação", "error"));
         if(file.status === "pending" && file.error) card.append(el("small",file.error));
         if(file.metadataEdit?.status === "queued" || file.metadataEdit?.status === "writing") card.append(el("small","Alterando data…"));
@@ -271,7 +278,9 @@ function renderDescriptions() {
 function modalSummary() {
   const files = chosenFiles(), days = chosenDays();
   $("custom-summary").textContent = files.length ? `${files.length} arquivos · ${days.length} dia${days.length === 1 ? "" : "s"} · ${formatSize(files.reduce((sum, f) => sum + f.size, 0))}\n${days.join(", ")}` : "Selecione arquivos ou dias na página para configurar a importação.";
-  $("custom-summary").hidden = importMode === "default" && files.length > 0;
+  $("custom-summary").hidden = false;
+  const residues = Object.values(state.files).filter(f => f.status !== "done" && ["unknown", "trash"].includes(f.kind)).length;
+  $("custom-summary").textContent += `\nAo terminar todas as importações, a entrada será limpa (${residues} arquivos auxiliares atuais). XMLs Sony serão conferidos antes da exclusão.`;
   $("custom-controls").disabled = !files.length;
   renderDescriptions();
 }
