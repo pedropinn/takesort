@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pinn/takesort/internal/capturedate"
 	"github.com/pinn/takesort/internal/classifier"
 	"github.com/pinn/takesort/internal/cleanup"
 	"github.com/pinn/takesort/internal/conflict"
@@ -333,7 +334,8 @@ func TestCAMFormatsUseModtimeInAutomaticMode(t *testing.T) {
 			require.NoError(t, os.MkdirAll(watch, 0750))
 			src := filepath.Join(watch, c.name)
 			require.NoError(t, os.WriteFile(src, []byte("test CAM media"), 0640))
-			wrong := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+			// Noon in the resolver's zone keeps the expected day independent of TZ.
+			wrong := time.Date(2026, 11, 30, 12, 0, 0, 0, capturedate.Location())
 			require.NoError(t, os.Chtimes(src, wrong, wrong))
 			orch := newTestOrchestrator(media, watch, conflicts, filepath.Join(conflicts, "errors"))
 			require.NoError(t, orch.ProcessFile(src))
