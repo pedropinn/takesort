@@ -11,6 +11,7 @@ import (
 
 	"github.com/pinn/takesort/internal/appdata"
 	"github.com/pinn/takesort/internal/config"
+	"github.com/pinn/takesort/internal/logger"
 	"github.com/pinn/takesort/internal/web"
 )
 
@@ -28,6 +29,7 @@ func main() {
 		slog.Error("config", "error", e)
 		os.Exit(1)
 	}
+	slog.SetDefault(logger.Setup(cfg.LogLevel))
 	if cfg.StateDir == appdata.State(cfg.WatchDir) {
 		if err := appdata.MigrateLegacy(cfg.WatchDir, "/state"); err != nil {
 			slog.Error("state migration", "error", err)
