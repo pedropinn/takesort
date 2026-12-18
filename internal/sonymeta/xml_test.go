@@ -50,15 +50,21 @@ func TestVerifyCancelledAndMalformed(t *testing.T) {
 	root := t.TempDir()
 	xml := filepath.Join(root, "clip.xml")
 	mp4 := filepath.Join(root, "clip.mp4")
-	os.WriteFile(xml, []byte(testXML), 0600)
-	os.WriteFile(mp4, []byte(testXML), 0600)
+	if err := os.WriteFile(xml, []byte(testXML), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mp4, []byte(testXML), 0600); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if Verify(ctx, xml, mp4) == nil {
 		t.Fatal("cancellation ignored")
 	}
 	for _, bad := range []string{"", testXML + testXML, strings.Repeat("x", Limit+1), "<!DOCTYPE x>" + testXML} {
-		os.WriteFile(xml, []byte(bad), 0600)
+		if err := os.WriteFile(xml, []byte(bad), 0600); err != nil {
+			t.Fatal(err)
+		}
 		if Verify(context.Background(), xml, mp4) == nil {
 			t.Fatal("invalid XML accepted")
 		}

@@ -42,7 +42,7 @@ func canonical(data []byte) ([]byte, error) {
 			depth++
 			attrs := []xml.Attr{}
 			for _, a := range t.Attr {
-				if a.Name.Space != "xmlns" && !(a.Name.Space == "" && a.Name.Local == "xmlns") {
+				if a.Name.Space != "xmlns" && (a.Name.Space != "" || a.Name.Local != "xmlns") {
 					attrs = append(attrs, a)
 				}
 			}
@@ -83,7 +83,7 @@ func Verify(ctx context.Context, sidecar, media string) error {
 		return err
 	}
 	data, err := io.ReadAll(io.LimitReader(f, Limit+1))
-	f.Close()
+	_ = f.Close()
 	if err != nil {
 		return err
 	}
@@ -98,7 +98,7 @@ func Verify(ctx context.Context, sidecar, media string) error {
 	if err != nil {
 		return err
 	}
-	defer video.Close()
+	defer func() { _ = video.Close() }()
 	start, end := []byte("<NonRealTimeMeta"), []byte("</NonRealTimeMeta>")
 	buf := make([]byte, 128<<10)
 	var pending []byte
