@@ -59,16 +59,18 @@ func TestRealJPEG(t *testing.T) {
 	}
 	original, _ := os.ReadFile(src)
 	dst := filepath.Join(root, "out", "capture.jpg")
-	warning, e := Import(ctx, src, dst, stamp)
-	if e != nil || warning != "" {
-		t.Fatalf("%s %v", warning, e)
+	if e = os.MkdirAll(filepath.Dir(dst), 0750); e != nil {
+		t.Fatal(e)
+	}
+	if e = WriteTo(ctx, src, dst, stamp); e != nil {
+		t.Fatal(e)
 	}
 	got, _, e := Read(ctx, dst)
 	if e != nil || !got.Equal(stamp) {
 		t.Fatal(got, e)
 	}
-	if _, e = os.Stat(src); !os.IsNotExist(e) {
-		t.Fatal("source retained")
+	if unchanged, _ := os.ReadFile(src); !bytes.Equal(unchanged, original) {
+		t.Fatal("source changed")
 	}
 	after, _ := os.Open(dst)
 	decoded, e := jpeg.Decode(after)
@@ -98,33 +100,6 @@ func TestRealJPEG(t *testing.T) {
 		t.Fatal(resolved, source)
 	}
 }
-func TestUnsupportedFallback(t *testing.T) {
-	root := t.TempDir()
-	src := filepath.Join(root, "bad.JPG")
-	data := []byte("unsupported bytes")
-	if err := os.WriteFile(src, data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	dst := filepath.Join(root, "out.jpg")
-	warning, e := Import(context.Background(), src, dst, time.Now())
-	if e != nil || warning == "" {
-		t.Fatal(warning, e)
-	}
-	got, _ := os.ReadFile(dst)
-	if string(got) != string(data) {
-		t.Fatal("changed fallback bytes")
-	}
-	if err := os.WriteFile(src, data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, e = Import(context.Background(), src, dst, time.Now()); e == nil {
-		t.Fatal("overwrote destination")
-	}
-	if _, e = os.Stat(src); e != nil {
-		t.Fatal("lost source")
-	}
-}
-
 func TestRealVideo(t *testing.T) {
 	if _, e := exec.LookPath("exiftool"); e != nil {
 		t.Skip("ExifTool required")
@@ -148,9 +123,8 @@ func TestRealVideo(t *testing.T) {
 	before := payload(src)
 	stamp, _ := FromName(src)
 	dst := filepath.Join(root, "out.mp4")
-	w, e := Import(context.Background(), src, dst, stamp)
-	if e != nil || w != "" {
-		t.Fatal(w, e)
+	if e := WriteTo(context.Background(), src, dst, stamp); e != nil {
+		t.Fatal(e)
 	}
 	if payload(dst) != before {
 		t.Fatal("video payload changed")
