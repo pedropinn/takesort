@@ -3,6 +3,7 @@ package watcher
 import (
 	"context"
 	"github.com/pinn/takesort/internal/appdata"
+	"github.com/pinn/takesort/internal/fsutil"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -174,14 +175,7 @@ func (w *Watcher) Events() <-chan string {
 }
 
 func (w *Watcher) isIgnored(path string) bool {
-	cleanPath := filepath.Clean(path)
-	for _, dir := range w.ignoreDirs {
-		cleanDir := filepath.Clean(dir)
-		if strings.HasPrefix(cleanPath, cleanDir+string(filepath.Separator)) || cleanPath == cleanDir {
-			return true
-		}
-	}
-	return false
+	return fsutil.WithinAny(path, w.ignoreDirs)
 }
 
 func isHidden(name string) bool {

@@ -61,7 +61,7 @@ func TestProgressSessionAccounting(t *testing.T) {
 	if view(s).Failed.Count != 1 {
 		t.Fatal("later edits erased attempt result")
 	}
-	reopened, e := Open(s.input, s.media, s.data, time.Second, 1)
+	reopened, e := Open(s.input, s.media, s.data, time.Second, 1, Settings{})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -124,7 +124,7 @@ func TestProgressEndpointAndDismiss(t *testing.T) {
 	if dismiss() != 200 || view(s).Visible {
 		t.Fatal("cannot dismiss result")
 	}
-	reopened, e := Open(s.input, s.media, s.data, time.Second, 1)
+	reopened, e := Open(s.input, s.media, s.data, time.Second, 1, Settings{})
 	if e != nil || view(reopened).Visible {
 		t.Fatal("dismissal not persisted", e)
 	}
@@ -140,7 +140,7 @@ func TestProgressMigrationAndRecovery(t *testing.T) {
 	if err := s.save(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, e := Open(s.input, s.media, s.data, time.Second, 1)
+	reopened, e := Open(s.input, s.media, s.data, time.Second, 1, Settings{})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -217,7 +217,7 @@ func TestProgressDuringSlowRead(t *testing.T) {
 		t.Error(p)
 	}
 	// Transient counters must not survive a restart as completed work.
-	reopened, err := Open(s.input, s.media, s.data, time.Second, 1)
+	reopened, err := Open(s.input, s.media, s.data, time.Second, 1, Settings{})
 	if err != nil {
 		t.Error(err)
 	} else if p := view(reopened); p.Current.Bytes != 0 || p.Done.Bytes != 0 {

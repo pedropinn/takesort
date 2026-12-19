@@ -11,12 +11,12 @@ import (
 	"fmt"
 	"github.com/pinn/takesort/internal/appdata"
 	"github.com/pinn/takesort/internal/capturedate"
+	"github.com/pinn/takesort/internal/fsutil"
 	"github.com/pinn/takesort/internal/importerr"
 	"github.com/pinn/takesort/internal/layout"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,6 +24,9 @@ import (
 )
 
 type File struct {
+	SonyXML            string             `json:"sonyXML,omitempty"`
+	SonyIssue          string             `json:"sonyIssue,omitempty"`
+	SonyOriginal       string             `json:"sonyOriginal,omitempty"`
 	ReviewRequired     bool               `json:"reviewRequired,omitempty"`
 	ConfirmedDate      string             `json:"confirmedDate,omitempty"`
 	MetadataEdit       *DateEdit          `json:"metadataEdit,omitempty"`
@@ -45,6 +48,7 @@ type File struct {
 	ErrorDetails      []importerr.Detail `json:"errorDetails,omitempty"`
 	WarningDetails    []importerr.Detail `json:"warningDetails,omitempty"`
 	CaptureTime       time.Time          `json:"captureTime,omitempty"`
+	DoneAt            time.Time          `json:"doneAt,omitempty"`
 	DateRead          bool               `json:"dateRead"`
 	OutputDigest      string             `json:"outputDigest,omitempty"`
 	MetadataWarning   string             `json:"metadataWarning,omitempty"`
@@ -66,7 +70,7 @@ type File struct {
 	Detached          bool               `json:"detached"`
 	MetadataRead      bool               `json:"metadataRead"`
 	Conflict          bool               `json:"conflict"`
-	Status            string             `json:"status"`
+	Status            Status             `json:"status"`
 	Error             string             `json:"error"`
 	Destination       string             `json:"destination"`
 	Digest            string             `json:"digest,omitempty"`
@@ -95,6 +99,8 @@ type Notification struct {
 	Read    bool               `json:"read"`
 }
 type State struct {
+	CleanupArmed     bool             `json:"cleanupArmed,omitempty"`
+	CleanupError     string           `json:"cleanupError,omitempty"`
 	DateEditSequence uint64           `json:"dateEditSequence"`
 	MetadataCycle    uint64           `json:"metadataCycle"`
 	ImportSession    *ImportSession   `json:"importSession,omitempty"`
@@ -123,6 +129,7 @@ type Service struct {
 	refreshMu          sync.Mutex
 	lastFullRefresh    time.Time
 	previewLimit       int64
+	doneRetention      time.Duration
 	hubRunning         bool
 	progressMu         sync.Mutex
 	progressCounter    *atomic.Int64
@@ -152,84 +159,116 @@ func newID() string {
 	}
 	return hex.EncodeToString(b[:])
 }
-func Open(input, media, data string, interval time.Duration, checks int) (*Service, error) {
+
+// Open starts a review queue rooted at input, publishing to media and keeping
+// its state in data. Zero Settings fields select the defaults.
+func Open(input, media, data string, interval time.Duration, checks int, settings Settings) (*Service, error) {
 	s := &Service{previewWake: make(chan struct{}, 1), metadataWake: make(chan struct{}, 1), input: input, media: media, data: data, interval: interval, checks: checks, observations: map[string]observation{}, now: time.Now}
-	for _, p := range []*string{&s.input, &s.media} {
-		absolute, err := filepath.Abs(*p)
-		if err != nil {
-			return nil, err
-		}
-		if err = os.MkdirAll(absolute, 0750); err != nil {
-			return nil, err
-		}
-		*p, err = filepath.EvalSymlinks(absolute)
-		if err != nil {
-			return nil, err
-		}
+	s.previewLimit = settings.PreviewCacheBytes
+	if s.previewLimit <= 0 {
+		s.previewLimit = DefaultPreviewCacheBytes
 	}
-	if err := appdata.Check(s.input); err != nil {
-		return nil, err
+	s.doneRetention = settings.DoneRetention
+	if s.doneRetention == 0 {
+		s.doneRetention = DefaultDoneRetention
 	}
-	if s.data == "" {
-		s.data = appdata.State(s.input)
-	}
-	var err error
-	s.data, err = filepath.Abs(s.data)
-	if err != nil {
-		return nil, err
-	}
-	if err = appdata.Validate(s.media, s.input, s.data); err != nil {
-		return nil, err
-	}
-	if err = os.MkdirAll(s.data, 0750); err != nil {
-		return nil, err
-	}
-	s.data, err = filepath.EvalSymlinks(s.data)
-	if err != nil {
-		return nil, err
-	}
-	if err = appdata.Validate(s.media, s.input, s.data); err != nil {
-		return nil, err
-	}
-	s.previews, err = safePath(s.input, filepath.Join("app", "previews"))
-	if err != nil {
-		return nil, err
-	}
-	if err = os.MkdirAll(s.previews, 0750); err != nil {
+	if err := s.resolveRoots(); err != nil {
 		return nil, err
 	}
 	s.layout = layout.New(s.media, s.input, s.data)
 	if err := s.layout.Recover(); err != nil {
 		return nil, err
 	}
-	s.previewLimit = 512 << 20
-	if v := os.Getenv("TAKESORT_PREVIEW_CACHE_BYTES"); v != "" {
-		limit, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || limit <= 0 {
-			return nil, fmt.Errorf("TAKESORT_PREVIEW_CACHE_BYTES inválido")
-		}
-		s.previewLimit = limit
+	existing, err := s.loadState()
+	if err != nil {
+		return nil, err
 	}
+	s.resumeState()
+	if existing {
+		if err := s.migrateDates(); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.cleanupPreviews(); err != nil {
+		slog.Warn("preview cleanup", "error", err)
+	}
+	return s, nil
+}
+
+// resolveRoots makes input, media and state absolute and symlink-free, creates
+// them, and rejects overlaps that would let imports consume application data.
+func (s *Service) resolveRoots() error {
+	for _, p := range []*string{&s.input, &s.media} {
+		absolute, err := filepath.Abs(*p)
+		if err != nil {
+			return err
+		}
+		if err = os.MkdirAll(absolute, 0750); err != nil {
+			return err
+		}
+		if *p, err = filepath.EvalSymlinks(absolute); err != nil {
+			return err
+		}
+	}
+	if err := appdata.Check(s.input); err != nil {
+		return err
+	}
+	if s.data == "" {
+		s.data = appdata.State(s.input)
+	}
+	var err error
+	if s.data, err = filepath.Abs(s.data); err != nil {
+		return err
+	}
+	// Validate before creating the state dir, and again once links are resolved.
+	if err = appdata.Validate(s.media, s.input, s.data); err != nil {
+		return err
+	}
+	if err = os.MkdirAll(s.data, 0750); err != nil {
+		return err
+	}
+	if s.data, err = filepath.EvalSymlinks(s.data); err != nil {
+		return err
+	}
+	if err = appdata.Validate(s.media, s.input, s.data); err != nil {
+		return err
+	}
+	if s.previews, err = safePath(s.input, filepath.Join("app", "previews")); err != nil {
+		return err
+	}
+	return os.MkdirAll(s.previews, 0750)
+}
+
+// loadState reads state.json and reports whether one existed.
+func (s *Service) loadState() (bool, error) {
 	s.state.Files = map[string]*File{}
-	b, e := os.ReadFile(filepath.Join(s.data, "state.json"))
-	if e == nil {
-		if e = json.Unmarshal(b, &s.state); e != nil {
-			return nil, e
-		}
-		if s.state.Files == nil {
-			s.state.Files = map[string]*File{}
-		}
-	} else if !os.IsNotExist(e) {
-		return nil, e
+	b, err := os.ReadFile(filepath.Join(s.data, "state.json"))
+	if os.IsNotExist(err) {
+		return false, nil
 	}
+	if err != nil {
+		return false, err
+	}
+	if err = json.Unmarshal(b, &s.state); err != nil {
+		return false, err
+	}
+	if s.state.Files == nil {
+		s.state.Files = map[string]*File{}
+	}
+	return true, nil
+}
+
+// resumeState re-queues manual date edits from older records, re-enrolls
+// pending metadata reads and restores the progress of interrupted imports.
+func (s *Service) resumeState() {
 	for _, f := range s.state.Files {
-		if f.DateSource == dateManual && f.MetadataEdit == nil && capturedate.Eligible(f.Path) && (f.Status == "pending" || f.Status == "error" || f.Status == "queued") {
+		if f.DateSource == dateManual && f.MetadataEdit == nil && capturedate.Writable(f.Path) && (f.Status == StatusPending || f.Status == StatusError || f.Status == StatusQueued) {
 			target := f.CaptureTime
 			if target.IsZero() {
 				target = capturedate.Manual(f.Date, f.Modified.In(capturedate.Location()), f.Path)
 			}
 			s.state.DateEditSequence++
-			f.MetadataEdit = &DateEdit{Version: 1, Target: target, Status: "queued", Sequence: s.state.DateEditSequence}
+			f.MetadataEdit = &DateEdit{Version: 1, Target: target, Status: EditQueued, Sequence: s.state.DateEditSequence}
 		}
 		if metadataPending(f) && f.MetadataCycle == 0 {
 			s.enrollMetadata(f)
@@ -237,7 +276,7 @@ func Open(input, media, data string, interval time.Duration, checks int) (*Servi
 	}
 	active := []string{}
 	for id, f := range s.state.Files {
-		if f.Status == "queued" || f.Status == "moving" {
+		if f.Status == StatusQueued || f.Status == StatusMoving {
 			active = append(active, id)
 		}
 	}
@@ -246,36 +285,32 @@ func Open(input, media, data string, interval time.Duration, checks int) (*Servi
 	}
 	s.refreshProgress()
 	for _, id := range active {
-		if s.state.Files[id].Status == "moving" {
+		if s.state.Files[id].Status == StatusMoving {
 			s.progressView.Current = CurrentProgress{ID: id, Path: s.state.Files[id].Path, Stage: "recovering"}
 			break
 		}
 	}
-	if b != nil {
-		changed := 0
-		for _, f := range s.state.Files {
-			before := f.Date
-			refreshDate(f)
-			if f.Date != before {
-				changed++
-			}
-		}
-		s.identify()
-		if err := s.save(); err != nil {
-			return nil, err
-		}
-		if changed > 0 {
-			slog.Info("pending CAM dates recalculated", "count", changed)
-		}
-	}
-	if err := s.cleanupPreviews(); err != nil {
-		slog.Warn("preview cleanup", "error", err)
-	}
-	return s, nil
 }
-func inside(path, root string) bool {
-	r, e := filepath.Rel(root, path)
-	return e == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator))
+
+// migrateDates recalculates automatic dates of reviewable files under the
+// current rules and persists the result.
+func (s *Service) migrateDates() error {
+	changed := 0
+	for _, f := range s.state.Files {
+		before := f.Date
+		refreshDate(f)
+		if f.Date != before {
+			changed++
+		}
+	}
+	s.identify()
+	if err := s.save(); err != nil {
+		return err
+	}
+	if changed > 0 {
+		slog.Info("pending CAM dates recalculated", "count", changed)
+	}
+	return nil
 }
 
 // safePath rejects symlinks in every existing component, including parents.
@@ -284,7 +319,7 @@ func safePath(root, relative string) (string, error) {
 		return "", errors.New("caminho absoluto não permitido")
 	}
 	p := filepath.Join(root, relative)
-	if !inside(p, root) {
+	if !fsutil.Within(p, root) {
 		return "", errors.New("caminho fora da raiz")
 	}
 	r, _ := filepath.Rel(root, p)

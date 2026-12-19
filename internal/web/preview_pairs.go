@@ -1,6 +1,7 @@
 package web
 
 import (
+	"github.com/pinn/takesort/internal/classifier"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -22,9 +23,8 @@ func (s *Service) sharePreviews() {
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	// Moving JPEGs keep their shared cache available to pending RAWs.
 	for _, f := range files {
-		ext := strings.ToLower(filepath.Ext(f.Path))
-		eligible := f.Status == "pending" || f.Status == "error" || f.Status == "queued" || f.Status == "moving"
-		if (ext == ".jpg" || ext == ".jpeg") && eligible {
+		eligible := f.Status == StatusPending || f.Status == StatusError || f.Status == StatusQueued || f.Status == StatusMoving
+		if classifier.Classify(f.Path) == classifier.PhotoJPEG && eligible {
 			stem := strings.TrimSuffix(f.Path, filepath.Ext(f.Path))
 			if jpgs[stem] == nil {
 				jpgs[stem] = f
@@ -33,15 +33,14 @@ func (s *Service) sharePreviews() {
 	}
 
 	for _, f := range files {
-		ext := strings.ToLower(filepath.Ext(f.Path))
-		if ext != ".arw" && ext != ".dng" {
+		if classifier.Classify(f.Path) != classifier.PhotoRAW {
 			continue
 		}
 		stem := strings.TrimSuffix(f.Path, filepath.Ext(f.Path))
 		jpg := jpgs[stem]
 		if jpg == nil {
 			imported := s.state.Files[previous[f.ID]]
-			if imported != nil && imported.Status == "done" && imported.Error == "" && strings.TrimSuffix(imported.Path, filepath.Ext(imported.Path)) == stem {
+			if imported != nil && imported.Status == StatusDone && imported.Error == "" && strings.TrimSuffix(imported.Path, filepath.Ext(imported.Path)) == stem {
 				jpg = imported
 			}
 		}

@@ -114,7 +114,7 @@ func TestDateEditRecoveryAfterReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The durable ready journal survives a crash before completion is saved.
-	loaded, err := Open(s.input, s.media, s.data, time.Second, 1)
+	loaded, err := Open(s.input, s.media, s.data, time.Second, 1, Settings{})
 	if err != nil {
 		t.Fatal(err)
 	}

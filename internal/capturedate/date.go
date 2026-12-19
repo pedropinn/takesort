@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/pinn/takesort/internal/classifier"
 	"github.com/pinn/takesort/internal/importerr"
 	"os"
 	"os/exec"
@@ -16,7 +17,15 @@ import (
 
 var filename = regexp.MustCompile(`(?i)^(?:DJI|CAM)_(\d{14})_`)
 
+// Eligible reports whether the capture date is read from metadata: any photo,
+// RAW or video the classifier recognizes.
 func Eligible(path string) bool {
+	return classifier.IsMedia(path)
+}
+
+// Writable reports whether a manual date can be written into the file. It
+// matches the formats write knows how to tag; others keep their metadata.
+func Writable(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".jpg", ".jpeg", ".dng", ".arw", ".mp4", ".mov", ".osv", ".lrf", ".lrv":
 		return true
@@ -65,7 +74,7 @@ type Metadata struct {
 func Inspect(ctx context.Context, path string) (Metadata, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	b, e := exec.CommandContext(ctx, "exiftool", "-j", "-G1", "-s", "-api", "QuickTimeUTC=1", "-DateTimeOriginal", "-CreateDate", "-CreationDate", "-OffsetTimeOriginal", "-FileType", "-Make", "-Model", "-CameraModelName", path).Output()
+	b, e := exec.CommandContext(ctx, "exiftool", "-j", "-G1", "-s", "-api", "QuickTimeUTC=1", "-DateTimeOriginal", "-CreateDate", "-CreationDate", "-OffsetTimeOriginal", "-FileType", "-Make", "-Model", "-CameraModelName", "-DeviceModelName", "-CreationDateValue", path).Output()
 	if e != nil {
 		if ctx.Err() != nil {
 			e = ctx.Err()
@@ -92,7 +101,7 @@ func Inspect(ctx context.Context, path string) (Metadata, error) {
 	}
 	if result.Model == "" {
 		for key, value := range row {
-			if strings.HasSuffix(key, ":Model") || strings.HasSuffix(key, ":CameraModelName") {
+			if strings.HasSuffix(key, ":Model") || strings.HasSuffix(key, ":CameraModelName") || strings.HasSuffix(key, ":DeviceModelName") {
 				if v, ok := value.(string); ok && strings.TrimSpace(v) != "" {
 					result.Model = strings.TrimSpace(v)
 					break
@@ -100,7 +109,7 @@ func Inspect(ctx context.Context, path string) (Metadata, error) {
 			}
 		}
 	}
-	for _, key := range []string{"ExifIFD:DateTimeOriginal", "XMP-exif:DateTimeOriginal", "Keys:CreationDate", "ExifIFD:CreateDate", "XMP-xmp:CreateDate", "QuickTime:CreateDate"} {
+	for _, key := range []string{"ExifIFD:DateTimeOriginal", "XMP-exif:DateTimeOriginal", "Keys:CreationDate", "XML:CreationDateValue", "ExifIFD:CreateDate", "XMP-xmp:CreateDate", "QuickTime:CreateDate"} {
 		value, _ := row[key].(string)
 		if strings.HasPrefix(key, "ExifIFD:") && len(value) == 19 {
 			if offset, ok := row["ExifIFD:OffsetTimeOriginal"].(string); ok {
@@ -152,9 +161,6 @@ func Manual(day string, previous time.Time, path string) time.Time {
 	t, _ := time.ParseInLocation("2006-01-02", day, loc)
 	return time.Date(t.Year(), t.Month(), t.Day(), previous.Hour(), previous.Minute(), previous.Second(), 0, loc)
 }
-
-// Write must only receive a private copy. In-place writing preserves journal identity.
-func Write(ctx context.Context, path string, date time.Time) error { return write(ctx, path, "", date) }
 
 // WriteTo produces an independent edited output without changing the source.
 func WriteTo(ctx context.Context, path, output string, date time.Time) error {

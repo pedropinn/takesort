@@ -1,6 +1,7 @@
 package classifier_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/pinn/takesort/internal/classifier"
@@ -39,4 +40,24 @@ func TestClassify_UnknownExtension(t *testing.T) {
 	assert.Equal(t, classifier.Unknown, classifier.Classify("file.xyz"))
 	assert.Equal(t, classifier.Unknown, classifier.Classify("noext"))
 	assert.Equal(t, classifier.Unknown, classifier.Classify(""))
+}
+
+func TestClassify_CommonMediaFormats(t *testing.T) {
+	cases := map[classifier.FileType][]string{
+		classifier.Video:     {"mp4", "osv", "mov", "m4v", "avi", "mkv", "mts", "m2ts", "mxf", "3gp", "insv", "360"},
+		classifier.PhotoJPEG: {"jpg", "jpeg", "heic", "heif", "png", "tif", "tiff", "webp", "insp"},
+		classifier.PhotoRAW:  {"dng", "arw", "cr2", "cr3", "nef", "raf", "orf", "rw2", "pef", "srw", "gpr"},
+	}
+	for want, exts := range cases {
+		for _, ext := range exts {
+			for _, name := range []string{"file." + ext, "FILE." + strings.ToUpper(ext)} {
+				assert.Equal(t, want, classifier.Classify(name), name)
+				assert.True(t, classifier.IsMedia(name), name)
+			}
+		}
+	}
+	for _, name := range []string{"sound.wav", "clip.thm", "MISC.log", "noext"} {
+		assert.False(t, classifier.IsMedia(name), name)
+	}
+	assert.True(t, classifier.IsMedia("clip.lrf"))
 }

@@ -13,10 +13,11 @@ import (
 
 	"github.com/pinn/takesort/internal/appdata"
 	"github.com/pinn/takesort/internal/classifier"
+	"github.com/pinn/takesort/internal/importerr"
 )
 
 func kind(path string) string {
-	switch classifier.Classify(path) {
+	switch classifier.ClassifyInput(path) {
 	case classifier.Video:
 		return "videos"
 	case classifier.PhotoJPEG, classifier.PhotoRAW:
@@ -31,21 +32,27 @@ func kind(path string) string {
 	return "unknown"
 }
 func (s *Service) scan() error {
+	s.pruneHistory()
 	found := map[string]bool{}
+	// Index the files still tracked in the inbox once per scan, instead of a
+	// linear search over the whole state for every walked file.
+	active := make(map[string]*File, len(s.state.Files))
+	for _, f := range s.state.Files {
+		if f.Status != StatusDone {
+			active[f.Path] = f
+		}
+	}
 	e := filepath.WalkDir(s.input, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if path == s.input {
-			return nil
-		}
-		if appdata.Contains(path, appdata.Root(s.input)) {
-			if d.IsDir() {
-				return filepath.SkipDir
+			if !d.IsDir() {
+				return fmt.Errorf("entrada não é um diretório: %s", path)
 			}
 			return nil
 		}
-		if strings.HasPrefix(d.Name(), ".") {
+		if appdata.Contains(path, appdata.Root(s.input)) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -66,64 +73,30 @@ func (s *Service) scan() error {
 		}
 		rel, _ := filepath.Rel(s.input, path)
 		found[rel] = true
-		obs := s.observations[rel]
-		if obs.Size == st.Size() && obs.Modified.Equal(st.ModTime()) {
-			obs.Count++
-		} else {
-			obs = observation{Size: st.Size(), Modified: st.ModTime(), Count: 1}
-		}
-		s.observations[rel] = obs
-		var old *File
-		for _, f := range s.state.Files {
-			if f.Path == rel && f.Status != "done" {
-				old = f
-				break
-			}
-		}
-		if old != nil {
-			if old.MetadataEdit != nil && (old.MetadataEdit.Status == "queued" || old.MetadataEdit.Status == "writing") {
-				return nil
-			}
-			if old.Status == "moving" || old.Status == "queued" {
-				return nil
-			}
-			if old.Size != st.Size() || !old.Modified.Equal(st.ModTime()) {
-				old.Size = st.Size()
-				old.Modified = st.ModTime()
-				old.MetadataRead = false
-				old.DateRead = false
-				old.MetadataVersion++
-				old.MetadataAttempts = 0
-				old.MetadataNext = time.Time{}
-				old.MetadataErrors = nil
-				s.enrollMetadata(old)
-				old.Status = "unstable"
-			}
-			if obs.Count < s.checks && old.Status == "pending" {
-				old.Status = "unstable"
-			}
-			if obs.Count >= s.checks && st.Size() > 0 && (old.Status == "unstable" || old.Status == "missing") {
-				old.Status = "pending"
-			}
-			refreshDate(old)
-			return nil
-		}
-		if obs.Count < s.checks || st.Size() == 0 {
-			return nil
-		}
-		date, source := automaticDate(rel, st.ModTime())
-		f := &File{ID: newID(), Path: rel, Size: st.Size(), Modified: st.ModTime(), FirstSeen: s.now(), Date: date, DateSource: source, Kind: kind(path), Status: "pending"}
-		s.enrollMetadata(f)
-		s.state.Files[f.ID] = f
+		s.observe(path, rel, st, active[rel])
 		return nil
 	})
 	if e != nil {
 		return e
 	}
-	for _, f := range s.state.Files {
-		if !found[f.Path] && f.Status != "done" && f.Status != "moving" {
-			f.Status = "missing"
+	// Only a complete walk can establish that a source was removed.
+	for path := range s.observations {
+		if !found[path] {
+			delete(s.observations, path)
 		}
+	}
+	for id, f := range s.state.Files {
+		if found[f.Path] || f.Status == StatusDone || f.Status == StatusQueued || f.Status == StatusMoving {
+			continue
+		}
+		if edit := f.MetadataEdit; edit != nil && (edit.Status == EditQueued || edit.Status == EditWriting) {
+			continue
+		}
+		if f.needsRecovery() {
+			f.Status = StatusMissing
+			continue
+		}
+		delete(s.state.Files, id)
 	}
 	for _, f := range s.state.Files {
 		stem := strings.TrimSuffix(f.Path, filepath.Ext(f.Path))
@@ -136,8 +109,77 @@ func (s *Service) scan() error {
 			}
 		}
 	}
+	s.associateSony()
 	s.identify()
 	return s.save()
+}
+
+// observe records one stability check of an inbox file and updates or creates
+// its record. old is the tracked record for rel, if any.
+func (s *Service) observe(path, rel string, st os.FileInfo, old *File) {
+	obs := s.observations[rel]
+	if obs.Size == st.Size() && obs.Modified.Equal(st.ModTime()) {
+		obs.Count++
+	} else {
+		obs = observation{Size: st.Size(), Modified: st.ModTime(), Count: 1}
+	}
+	s.observations[rel] = obs
+	if old != nil {
+		old.Kind = kind(path)
+		if old.MetadataEdit != nil && (old.MetadataEdit.Status == EditQueued || old.MetadataEdit.Status == EditWriting) {
+			return
+		}
+		if old.Status == StatusMoving || old.Status == StatusQueued {
+			return
+		}
+		if old.Size != st.Size() || !old.Modified.Equal(st.ModTime()) {
+			old.Size = st.Size()
+			old.Modified = st.ModTime()
+			old.MetadataRead = false
+			old.DateRead = false
+			old.MetadataVersion++
+			old.MetadataAttempts = 0
+			old.MetadataNext = time.Time{}
+			old.MetadataErrors = nil
+			s.enrollMetadata(old)
+			old.Status = StatusUnstable
+		}
+		if obs.Count < s.checks && old.Status == StatusPending {
+			old.Status = StatusUnstable
+		}
+		if obs.Count >= s.checks && st.Size() > 0 && (old.Status == StatusUnstable || old.Status == StatusMissing) {
+			old.Status = StatusPending
+		}
+		if old.Kind == "unknown" || old.Kind == "trash" {
+			old.MetadataRead, old.DateRead = true, true
+			old.MetadataErrors = nil
+		}
+		refreshDate(old)
+		return
+	}
+	if obs.Count < s.checks || (st.Size() == 0 && kind(path) != "unknown" && kind(path) != "trash") {
+		return
+	}
+	date, source := automaticDate(rel, st.ModTime())
+	f := &File{ID: newID(), Path: rel, Size: st.Size(), Modified: st.ModTime(), FirstSeen: s.now(), Date: date, DateSource: source, Kind: kind(path), Status: StatusPending}
+	if f.Kind == "unknown" || f.Kind == "trash" {
+		f.MetadataRead, f.DateRead = true, true
+	}
+	s.enrollMetadata(f)
+	s.state.Files[f.ID] = f
+}
+
+func (f *File) needsRecovery() bool {
+	if f.Attempt != nil || (f.MetadataEdit != nil && f.MetadataEdit.Attempt != nil) {
+		return true
+	}
+	// Legacy moves may lack a journal even though the destination is unverified.
+	for _, detail := range f.ErrorDetails {
+		if detail.Code == importerr.SourceMissing {
+			return true
+		}
+	}
+	return false
 }
 
 var dji360Name = regexp.MustCompile(`(?i)^CAM_[0-9]{14}_[0-9]+_D\.(JPG|LRF|WAV|OSV)$`)
@@ -168,7 +210,7 @@ func cameraFallback(path string) (string, string) {
 func (s *Service) identify() {
 	groups := map[string][]*File{}
 	for _, f := range s.state.Files {
-		if f.Status == "done" || f.Status == "missing" || f.Status == "queued" || f.Status == "moving" {
+		if f.Status == StatusDone || f.Status == StatusMissing || f.Status == StatusQueued || f.Status == StatusMoving {
 			continue
 		}
 		f.Camera = ""
@@ -266,7 +308,6 @@ func (s *Service) metadataOne(ctx context.Context) {
 		_ = s.checkMetadata(ctx, id)
 	}
 }
-func (s *Service) refresh() error { return s.refreshMode("all") }
 func (s *Service) refreshMode(mode string) error {
 	s.refreshMu.Lock()
 	defer s.refreshMu.Unlock()
@@ -291,12 +332,10 @@ func (s *Service) refreshMode(mode string) error {
 		s.state.MetadataCycle++
 	}
 	for _, f := range s.state.Files {
-		if f.Status != "pending" && f.Status != "error" && f.Status != "unstable" {
+		if f.Status != StatusPending && f.Status != StatusError && f.Status != StatusUnstable {
 			continue
 		}
 		if !metadataPending(f) {
-			f.MetadataRead = false
-			f.DateRead = false
 			f.MetadataVersion++
 			f.MetadataAttempts = 0
 			f.MetadataNext = time.Time{}

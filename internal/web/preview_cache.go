@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"github.com/pinn/takesort/internal/classifier"
 	"net/http"
 	"os"
 	"os/exec"
@@ -162,9 +163,9 @@ func (s *Service) ensureOwnPreview(ctx context.Context, file File, background bo
 	}
 	s.mu.Lock()
 	current := s.state.Files[file.ID]
-	valid := current != nil && previewKey(current) == previewKey(&file) && (current.Status == "pending" || current.Status == "error" || current.Status == "queued")
+	valid := current != nil && previewKey(current) == previewKey(&file) && (current.Status == StatusPending || current.Status == StatusError || current.Status == StatusQueued)
 	s.mu.Unlock()
-	if !valid || (file.Status != "pending" && file.Status != "error" && file.Status != "queued") {
+	if !valid || (file.Status != StatusPending && file.Status != StatusError && file.Status != StatusQueued) {
 		return "", true, errors.New("arquivo indisponível")
 	}
 	source, err := safePath(s.input, file.Path)
@@ -301,8 +302,7 @@ func (s *Service) trimPreviews(cache, keep string) {
 
 func (s *Service) generatePreview(ctx context.Context, file File, source, dest string) error {
 	var e error
-	ext := strings.ToLower(filepath.Ext(source))
-	if ext == ".arw" || ext == ".dng" {
+	if classifier.Classify(source) == classifier.PhotoRAW {
 		b, err := exec.CommandContext(ctx, "exiftool", "-b", "-PreviewImage", source).Output()
 		if err == nil && len(b) > 0 {
 			orientation, _ := exec.CommandContext(ctx, "exiftool", "-s3", "-Orientation#", source).Output()

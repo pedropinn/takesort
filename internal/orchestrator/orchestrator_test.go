@@ -1,16 +1,17 @@
 package orchestrator_test
 
 import (
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/pinn/takesort/internal/capturedate"
 	"github.com/pinn/takesort/internal/classifier"
 	"github.com/pinn/takesort/internal/cleanup"
 	"github.com/pinn/takesort/internal/conflict"
-	"github.com/pinn/takesort/internal/dateextract"
 	"github.com/pinn/takesort/internal/errsink"
 	"github.com/pinn/takesort/internal/mover"
 	"github.com/pinn/takesort/internal/orchestrator"
@@ -25,7 +26,7 @@ import (
 type classifierAdapter struct{}
 
 func (classifierAdapter) Classify(filename string) classifier.FileType {
-	return classifier.Classify(filename)
+	return classifier.ClassifyInput(filename)
 }
 
 type validatorAdapter struct{}
@@ -40,10 +41,6 @@ func (moverAdapter) MoveFile(src, destDir string) error {
 	return mover.MoveFile(src, destDir)
 }
 
-func (moverAdapter) BuildDestPath(mediaDir string, modTime time.Time, ft classifier.FileType) string {
-	return mover.BuildDestPath(mediaDir, modTime, ft)
-}
-
 type proxyAdapter struct{}
 
 func (proxyAdapter) ProcessProxy(src, destDir string) error {
@@ -53,12 +50,6 @@ func (proxyAdapter) ProcessProxy(src, destDir string) error {
 type trashAdapter struct{}
 
 func (trashAdapter) DeleteTrash(path string) error {
-	return trash.DeleteTrash(path)
-}
-
-type unknownDeleterAdapter struct{}
-
-func (unknownDeleterAdapter) DeleteUnknown(path string) error {
 	return trash.DeleteTrash(path)
 }
 
@@ -84,12 +75,6 @@ func (dirCleanerAdapter) CleanEmptyDirs(rootDir string, ignoreDirs []string) err
 	return cleanup.CleanEmptyDirs(rootDir, ignoreDirs)
 }
 
-type dateExtractAdapter struct{}
-
-func (dateExtractAdapter) ExtractDate(filename string) (time.Time, bool) {
-	return dateextract.ExtractDate(filename)
-}
-
 // fakeEvents implements orchestrator.EventSource with a channel.
 type fakeEvents struct {
 	ch chan string
@@ -107,12 +92,10 @@ func newTestOrchestrator(mediaDir, watchDir, conflictDir, errorsDir string) *orc
 		Mover:            moverAdapter{},
 		Proxy:            proxyAdapter{},
 		Trash:            trashAdapter{},
-		UnknownDeleter:   unknownDeleterAdapter{},
 		Conflict:         conflictAdapter{},
 		ErrorSink:        errsinkAdapter{},
 		Watcher:          &fakeEvents{ch: make(chan string)},
 		DirCleaner:       dirCleanerAdapter{},
-		DateExtractor:    dateExtractAdapter{},
 		Logger:           logger,
 		MediaDir:         mediaDir,
 		WatchDir:         watchDir,
@@ -204,8 +187,33 @@ func TestProcessFile_UnknownExtensionDeleted(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.NoFileExists(t, srcFile)
-	// Unknown files are now deleted, not moved to errors
 	assert.NoFileExists(t, filepath.Join(errorsDir, "readme.xyz"))
+}
+
+// Unknown files are deleted, so every common photo/video format must be
+// imported instead.
+func TestProcessFile_CommonMediaImportedNotDeleted(t *testing.T) {
+	tmpDir := t.TempDir()
+	watchDir := filepath.Join(tmpDir, "temp")
+	mediaDir := filepath.Join(tmpDir, "media")
+	conflictDir := filepath.Join(tmpDir, "temp", "conflicts")
+	errorsDir := filepath.Join(tmpDir, "temp", "conflicts", "errors")
+	require.NoError(t, os.MkdirAll(watchDir, 0o755))
+	modTime := time.Date(2026, 3, 15, 12, 0, 0, 0, capturedate.Location())
+	orch := newTestOrchestrator(mediaDir, watchDir, conflictDir, errorsDir)
+	for _, name := range []string{"CLIP.MOV", "IMG.HEIC", "PHOTO.CR3", "VID.INSV"} {
+		src := filepath.Join(watchDir, name)
+		require.NoError(t, os.WriteFile(src, []byte("media "+name), 0o644))
+		require.NoError(t, os.Chtimes(src, modTime, modTime))
+		require.NoError(t, orch.ProcessFile(src), name)
+		assert.NoFileExists(t, src, name)
+		var found bool
+		_ = filepath.WalkDir(filepath.Join(mediaDir, "2026", "2026-03-15"), func(p string, d fs.DirEntry, err error) error {
+			found = found || (err == nil && d.Name() == name)
+			return nil
+		})
+		assert.True(t, found, "%s should be imported into the day folder", name)
+	}
 }
 
 func TestProcessFile_ZeroSizeStillMovedToErrors(t *testing.T) {
@@ -333,7 +341,8 @@ func TestCAMFormatsUseModtimeInAutomaticMode(t *testing.T) {
 			require.NoError(t, os.MkdirAll(watch, 0750))
 			src := filepath.Join(watch, c.name)
 			require.NoError(t, os.WriteFile(src, []byte("test CAM media"), 0640))
-			wrong := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+			// Noon in the resolver's zone keeps the expected day independent of TZ.
+			wrong := time.Date(2026, 11, 30, 12, 0, 0, 0, capturedate.Location())
 			require.NoError(t, os.Chtimes(src, wrong, wrong))
 			orch := newTestOrchestrator(media, watch, conflicts, filepath.Join(conflicts, "errors"))
 			require.NoError(t, orch.ProcessFile(src))
@@ -383,4 +392,29 @@ func TestProcessFileNeverConsumesInternalAppFiles(t *testing.T) {
 		require.NoError(t, orch.ProcessFile(src))
 		assert.FileExists(t, src)
 	}
+}
+
+func TestProcessFile_SonyCardProxyAndThumbnail(t *testing.T) {
+	root := t.TempDir()
+	watch := filepath.Join(root, "in")
+	media := filepath.Join(root, "media")
+	conflicts := filepath.Join(watch, "conflicts")
+	sub := filepath.Join(watch, "card", "PRIVATE", "M4ROOT", "SUB")
+	thumbs := filepath.Join(watch, "card", "PRIVATE", "M4ROOT", "THMBNL")
+	require.NoError(t, os.MkdirAll(sub, 0750))
+	require.NoError(t, os.MkdirAll(thumbs, 0750))
+	proxyFile := filepath.Join(sub, "C0001S03.MP4")
+	thumb := filepath.Join(thumbs, "C0001T01.JPG")
+	day := time.Date(2026, 6, 7, 12, 0, 0, 0, capturedate.Location())
+	for _, p := range []string{proxyFile, thumb} {
+		require.NoError(t, os.WriteFile(p, []byte("sony"), 0640))
+		require.NoError(t, os.Chtimes(p, day, day))
+	}
+	orch := newTestOrchestrator(media, watch, conflicts, filepath.Join(conflicts, "errors"))
+
+	require.NoError(t, orch.ProcessFile(proxyFile))
+	require.NoError(t, orch.ProcessFile(thumb))
+
+	assert.FileExists(t, filepath.Join(media, "2026", "2026-06-07", "proxy", "C0001S03.mp4"))
+	assert.NoFileExists(t, thumb)
 }

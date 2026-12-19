@@ -46,8 +46,8 @@ func TestCAMDatesStayConsistentAcrossFormats(t *testing.T) {
 }
 func TestLegacyDateMigrationPreservesProtectedRecords(t *testing.T) {
 	s := service(t)
-	ids := map[string]string{}
-	for i, status := range []string{"pending", "error", "unstable", "queued", "moving", "done", "missing"} {
+	ids := map[Status]string{}
+	for i, status := range []Status{"pending", "error", "unstable", "queued", "moving", "done", "missing"} {
 		f := add(t, s, fmt.Sprintf("CAM_20261119105342_%04d_D.OSV", i))
 		ids[status] = f.ID
 	}
@@ -65,7 +65,7 @@ func TestLegacyDateMigrationPreservesProtectedRecords(t *testing.T) {
 	if e := s.save(); e != nil {
 		t.Fatal(e)
 	}
-	loaded, e := Open(s.input, s.media, s.data, time.Second, 1)
+	loaded, e := Open(s.input, s.media, s.data, time.Second, 1, Settings{})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -87,7 +87,7 @@ func TestLegacyDateMigrationPreservesProtectedRecords(t *testing.T) {
 	if f := loaded.state.Files[other.ID]; f.Date != "2026-11-30" || f.DateSource != dateLegacy {
 		t.Fatal("ambiguous legacy correction lost", f)
 	}
-	reopened, e := Open(s.input, s.media, s.data, time.Second, 1)
+	reopened, e := Open(s.input, s.media, s.data, time.Second, 1, Settings{})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -106,13 +106,13 @@ func TestManualDateSurvivesRefreshAndRestart(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	if e := s.refresh(); e != nil {
+	if e := s.refreshMode("all"); e != nil {
 		t.Fatal(e)
 	}
 	if f.Date != "2026-01-02" || f.DateSource != dateManual {
 		t.Fatal(f)
 	}
-	reopened, e := Open(s.input, s.media, s.data, time.Second, 1)
+	reopened, e := Open(s.input, s.media, s.data, time.Second, 1, Settings{})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -128,7 +128,7 @@ func TestModtimeDateRecomputedOnChange(t *testing.T) {
 	if e := os.Chtimes(filepath.Join(s.input, f.Path), target, target); e != nil {
 		t.Fatal(e)
 	}
-	if e := s.refresh(); e != nil {
+	if e := s.refreshMode("all"); e != nil {
 		t.Fatal(e)
 	}
 	if f.Date != f.Modified.Format("2006-01-02") || f.DateSource != dateModtime || !f.FirstSeen.Equal(first) {

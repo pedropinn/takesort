@@ -12,7 +12,7 @@ func TestInternalDirectoriesAreNotDiscoveredOrImported(t *testing.T) {
 	root := t.TempDir()
 	media := filepath.Join(root, "media")
 	input := filepath.Join(media, "temp")
-	s, err := Open(input, media, "", time.Second, 1)
+	s, err := Open(input, media, "", time.Second, 1, Settings{})
 	if err != nil {
 		t.Fatal(err)
 	}

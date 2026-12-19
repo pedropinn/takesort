@@ -108,8 +108,8 @@ func TestOQ001StartupRebuildsCachedCameras(t *testing.T) {
 	fallback.Camera = "OQ001"
 	manual.Manual, manual.Model, manual.Camera = "OQ001", "OQ001", "OQ001"
 	protected := map[string]File{}
-	for _, status := range []string{"done", "queued", "moving", "missing"} {
-		f := add(t, s, status+".OSV")
+	for _, status := range []Status{"done", "queued", "moving", "missing"} {
+		f := add(t, s, string(status)+".OSV")
 		f.Status, f.Model, f.Camera = status, "OQ001", "OQ001"
 		f.CameraSource, f.AssociationCamera = "metadados", "OQ001"
 		f.Destination, f.Digest = "saved/destination", "saved hash"
@@ -122,7 +122,7 @@ func TestOQ001StartupRebuildsCachedCameras(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
-		loaded, err := Open(s.input, s.media, s.data, time.Second, 1)
+		loaded, err := Open(s.input, s.media, s.data, time.Second, 1, Settings{})
 		if err != nil {
 			t.Fatal(err)
 		}

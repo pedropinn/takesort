@@ -63,7 +63,7 @@ func TestSSEAndFailurePersistence(t *testing.T) {
 		t.Fatal("no SSE update")
 	}
 	cancel()
-	reopened, e := Open(s.input, s.media, s.data, time.Second, 1)
+	reopened, e := Open(s.input, s.media, s.data, time.Second, 1, Settings{})
 	if e != nil {
 		t.Fatal(e)
 	}

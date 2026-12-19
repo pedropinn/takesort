@@ -5,17 +5,19 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"io"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/pinn/takesort/internal/appdata"
 	"github.com/pinn/takesort/internal/classifier"
+	"github.com/pinn/takesort/internal/fsutil"
 	"github.com/pinn/takesort/internal/importerr"
 )
 
@@ -95,6 +97,40 @@ type state struct {
 type Store struct {
 	mu                sync.Mutex
 	root, inbox, file string
+
+	// cache holds the last catalog read or written, keyed by the file's
+	// fingerprint, so repeated calls skip re-reading and re-parsing it.
+	cache       *state
+	fingerprint string
+}
+
+// identity names a file across renames: device and inode where available,
+// otherwise size and mtime.
+func identity(info os.FileInfo) string {
+	if id := fsutil.Identity(info); id != "" {
+		return id
+	}
+	return fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())
+}
+
+// clone returns a deep copy; callers mutate the state they load.
+func (st state) clone() state {
+	out := st
+	out.Entries = make(map[string]Entry, len(st.Entries))
+	for k, v := range st.Entries {
+		out.Entries[k] = v
+	}
+	out.Pending = append([]Move(nil), st.Pending...)
+	if st.Incoming != nil {
+		in := *st.Incoming
+		out.Incoming = &in
+	}
+	return out
+}
+
+// catalogFingerprint changes whenever layout.json is replaced or rewritten.
+func catalogFingerprint(info os.FileInfo) string {
+	return identity(info) + "/" + strconv.FormatInt(info.Size(), 10) + "/" + strconv.FormatInt(info.ModTime().UnixNano(), 10)
 }
 
 func New(root, inbox, data string) *Store {
@@ -144,10 +180,18 @@ func (s *Store) load() (state, error) {
 	if err := appdata.Validate(s.root, s.inbox, data); err != nil {
 		return st, importerr.Wrap(importerr.InvalidPath, err)
 	}
-	b, e := os.ReadFile(s.file)
+	info, e := os.Stat(s.file)
 	if os.IsNotExist(e) {
+		s.cache = nil
 		return st, nil
 	}
+	if e != nil {
+		return st, importerr.Wrap(importerr.LayoutCatalog, e)
+	}
+	if s.cache != nil && s.fingerprint == catalogFingerprint(info) {
+		return s.cache.clone(), nil
+	}
+	b, e := os.ReadFile(s.file)
 	if e != nil {
 		return st, importerr.Wrap(importerr.LayoutCatalog, e)
 	}
@@ -160,7 +204,19 @@ func (s *Store) load() (state, error) {
 	if st.Entries == nil {
 		st.Entries = map[string]Entry{}
 	}
+	s.remember(st)
 	return st, nil
+}
+
+// remember caches st under the current fingerprint of the catalog file.
+func (s *Store) remember(st state) {
+	info, err := os.Stat(s.file)
+	if err != nil {
+		s.cache = nil
+		return
+	}
+	cached := st.clone()
+	s.cache, s.fingerprint = &cached, catalogFingerprint(info)
 }
 func (s *Store) save(st state) error {
 	if e := os.MkdirAll(filepath.Dir(s.file), 0750); e != nil {
@@ -193,17 +249,12 @@ func (s *Store) save(st state) error {
 			_ = d.Close()
 		}
 	}
-	return importerr.Wrap(importerr.LayoutCatalog, e)
-}
-func Hash(path string) (string, error) {
-	f, e := os.Open(path)
-	if e != nil {
-		return "", e
+	if e == nil {
+		s.remember(st)
+	} else {
+		s.cache = nil
 	}
-	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	_, e = io.Copy(h, f)
-	return hex.EncodeToString(h.Sum(nil)), e
+	return importerr.Wrap(importerr.LayoutCatalog, e)
 }
 func (s *Store) seed(st *state, entries []Entry) {
 	for _, v := range entries {
@@ -288,7 +339,7 @@ func (s *Store) resume(st *state) error {
 			if statErr != nil || (m.Identity != "" && identity(info) != m.Identity) {
 				return importerr.New(importerr.LayoutChanged, "identidade do arquivo registrado mudou: "+m.Source)
 			}
-			hash, e := Hash(src)
+			hash, e := fsutil.HashFile(src)
 			if e != nil || hash != m.Digest {
 				return importerr.New(importerr.LayoutChanged, "arquivo registrado mudou: "+m.Source)
 			}
@@ -309,19 +360,19 @@ func (s *Store) resume(st *state) error {
 					return e
 				}
 				if e = os.Link(src, dst); e != nil {
-					if e = renameExclusive(src, dst); e != nil {
+					if e = fsutil.RenameNoReplace(src, dst); e != nil {
 						return importerr.Wrap(importerr.LayoutMove, e)
 					}
 				}
 			}
-			if e = syncDirectory(filepath.Dir(dst)); e != nil {
+			if e = fsutil.SyncDir(filepath.Dir(dst)); e != nil {
 				return importerr.Wrap(importerr.LayoutMove, e)
 			}
 			info, err := os.Stat(dst)
 			if err != nil || (m.Identity != "" && identity(info) != m.Identity) {
 				return importerr.New(importerr.LayoutChanged, "identidade do destino reorganizado mudou")
 			}
-			sum, err := Hash(dst)
+			sum, err := fsutil.HashFile(dst)
 			if err != nil {
 				return importerr.Wrap(importerr.LayoutChanged, err)
 			}
@@ -334,14 +385,14 @@ func (s *Store) resume(st *state) error {
 		} else if !os.IsNotExist(se) {
 			return importerr.Wrap(importerr.LayoutMove, se)
 		}
-		if e = syncDirectory(filepath.Dir(src)); e != nil {
+		if e = fsutil.SyncDir(filepath.Dir(src)); e != nil {
 			return importerr.Wrap(importerr.LayoutMove, e)
 		}
 		info, statErr := os.Stat(dst)
 		if statErr != nil || (m.Identity != "" && identity(info) != m.Identity) {
 			return importerr.New(importerr.LayoutChanged, "identidade do destino reorganizado mudou")
 		}
-		hash, e := Hash(dst)
+		hash, e := fsutil.HashFile(dst)
 		if e != nil || hash != m.Digest {
 			return importerr.New(importerr.LayoutChanged, "destino reorganizado divergente: "+m.Destination)
 		}
@@ -389,7 +440,7 @@ func (s *Store) Apply(group string, p Profile, seeds []Entry) error {
 			return importerr.New(importerr.LayoutChanged, "identidade do arquivo registrado mudou")
 		}
 		moves[i].Identity = identity(info)
-		h, e := Hash(src)
+		h, e := fsutil.HashFile(src)
 		if e != nil || h != m.Digest {
 			return importerr.New(importerr.LayoutChanged, "arquivo registrado mudou: "+m.Source)
 		}
@@ -401,6 +452,26 @@ func (s *Store) Apply(group string, p Profile, seeds []Entry) error {
 	return s.resume(&st)
 }
 func (s *Store) Register(e Entry) error { return s.register(e, false) }
+
+// Adopt records entries the catalog does not know yet, such as imports made
+// before the catalog existed, without verifying them again.
+func (s *Store) Adopt(entries []Entry) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.load()
+	if err != nil {
+		return err
+	}
+	before := len(st.Entries)
+	s.seed(&st, entries)
+	if len(st.Entries) == before {
+		return nil
+	}
+	return s.save(st)
+}
 
 // RegisterVerified accepts a digest already verified by the import publisher.
 func (s *Store) RegisterVerified(e Entry) error { return s.register(e, true) }
@@ -417,7 +488,7 @@ func (s *Store) register(e Entry, verified bool) error {
 	}
 	h := e.Digest
 	if !verified || h == "" {
-		h, err = Hash(p)
+		h, err = fsutil.HashFile(p)
 	}
 	if err != nil {
 		return importerr.Wrap(importerr.LayoutChanged, err)
@@ -486,10 +557,6 @@ func legacyDay(dir string) bool {
 	}
 	date, err := time.Parse("2006-01-02", day[:10])
 	return err == nil && filepath.Base(filepath.Dir(dir)) == date.Format("2006")
-}
-func within(path, root string) bool {
-	r, e := filepath.Rel(root, path)
-	return e == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator))
 }
 
 // Warnings reports unowned content without using it to infer a profile or moving it.
@@ -565,15 +632,6 @@ func (s *Store) Entries() ([]Entry, error) {
 	return out, nil
 }
 
-func syncDirectory(path string) error {
-	d, e := os.Open(path)
-	if e != nil {
-		return e
-	}
-	defer func() { _ = d.Close() }()
-	return d.Sync()
-}
-
 func (s *Store) Validate(path string) error { _, e := s.path(path); return e }
 
 // BeginImport records the original kind and verified source before the daemon
@@ -592,7 +650,7 @@ func (s *Store) BeginImport(src string, e *Entry) error {
 		return err
 	}
 	rel, err := filepath.Rel(s.inbox, src)
-	if err != nil || !within(src, s.inbox) {
+	if err != nil || !fsutil.Within(src, s.inbox) {
 		return importerr.New(importerr.InvalidPath, "origem fora da entrada")
 	}
 	if err = checkComponents(s.inbox, rel); err != nil {
@@ -605,7 +663,7 @@ func (s *Store) BeginImport(src string, e *Entry) error {
 	if !info.Mode().IsRegular() {
 		return importerr.New(importerr.InvalidPath, "origem não é um arquivo regular")
 	}
-	sum, err := Hash(src)
+	sum, err := fsutil.HashFile(src)
 	if err != nil {
 		return importerr.Wrap(importerr.HashRead, err)
 	}
@@ -634,7 +692,7 @@ func (s *Store) recoverIncoming(st *state) error {
 	if in == nil {
 		return nil
 	}
-	if filepath.IsAbs(in.Source) || !within(filepath.Join(s.inbox, in.Source), s.inbox) {
+	if filepath.IsAbs(in.Source) || !fsutil.Within(filepath.Join(s.inbox, in.Source), s.inbox) {
 		return importerr.New(importerr.InvalidPath, "origem inválida no catálogo")
 	}
 	src := filepath.Join(s.inbox, in.Source)
@@ -648,19 +706,19 @@ func (s *Store) recoverIncoming(st *state) error {
 		if err = checkComponents(s.inbox, in.Source); err != nil {
 			return err
 		}
-		sum, err := Hash(src)
+		sum, err := fsutil.HashFile(src)
 		if err != nil || sum != in.SourceDigest || identity(source) != in.SourceIdentity {
 			return importerr.New(importerr.LayoutChanged, "origem da importação interrompida mudou: "+in.Source)
 		}
 		if dstErr == nil && os.SameFile(source, target) {
 			// A crash after linking left two names for the same verified original.
-			if err = syncDirectory(filepath.Dir(dst)); err != nil {
+			if err = fsutil.SyncDir(filepath.Dir(dst)); err != nil {
 				return importerr.Wrap(importerr.DirectorySync, err)
 			}
 			if err = os.Remove(src); err != nil {
 				return importerr.Wrap(importerr.SourceRemove, err)
 			}
-			if err = syncDirectory(filepath.Dir(src)); err != nil {
+			if err = fsutil.SyncDir(filepath.Dir(src)); err != nil {
 				return importerr.Wrap(importerr.DirectorySync, err)
 			}
 			entry := in.Entry
@@ -685,7 +743,7 @@ func (s *Store) recoverIncoming(st *state) error {
 	if !target.Mode().IsRegular() {
 		return importerr.New(importerr.LayoutChanged, "destino da importação interrompida inválido")
 	}
-	sum, err := Hash(dst)
+	sum, err := fsutil.HashFile(dst)
 	if err != nil || sum != in.SourceDigest {
 		return importerr.New(importerr.LayoutChanged, "destino da importação interrompida diverge; preservado para revisão: "+in.Entry.Path)
 	}

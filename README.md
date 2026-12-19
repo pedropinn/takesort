@@ -14,7 +14,8 @@ A mesma regra vale para a importação default, custom e automática, dentro de 
 
 No modo custom disponivel atravéz interface web, `MM-DD` e `câmera` ficam antes dessa organização quando selecionados.
 Proxies contam como vídeos e recebem extensão `.mp4`.
-Arquivos `.thm` e `.srt` são excluídos.
+Reconhece vídeos (`.mp4`, `.mov`, `.insv`, `.mts`, `.mxf`, ...), fotos (`.jpg`, `.heic`, `.png`, `.tiff`, ...) e RAW (`.dng`, `.arw`, `.cr3`, `.nef`, ...).
+Arquivos `.thm`, `.srt` e qualquer outro formato desconhecido (logs, sidecars do cartão) são excluídos.
 
 Ao importar novos arquivos para uma pasta existente, a aplicação pode reorganizar os arquivos que ele já importou. Por exemplo: se um dia tinha apenas vídeos e você adicionar fotos, os vídeos vão para `videos/` e as fotos para `photo/`. Na web, essas mudanças aparecem na revisão antes de confirmar. Arquivos sem registro no histórico ficam sem alteração
 
@@ -25,6 +26,8 @@ A pasta `/media/temp/app` guarda os dados da aplicação:
 
 O TakeSort não executa importação e limpezas automáticas dentro de `temp/app`.
 
+
+O botão **Editar** grava a data alterada no arquivo em segundo plano. A câmera muda apenas a organização das pastas. A importação aguarda as edições; arquivos cuja edição falhou ficam para revisão e os demais seguem. Datas identificadas pelo nome ou pela modificação não são gravadas automaticamente. Arquivos DJI usam a data de modificação como referência inicial. A importação sem alteração de conteúdo prioriza hard link no mesmo filesystem.
 
 ## Docker Compose
 
@@ -71,7 +74,10 @@ services:
 | `TAKESORT_STATE_DIR` | `/media/temp/app/state` | Catálogo de importações, recuperação e fila; por padrão, acompanha `TAKESORT_WATCH_DIR` |
 | `TAKESORT_HTTP_ADDR` | `:8080` | Endereço HTTP da interface |
 | `TAKESORT_DEBOUNCE_INTERVAL` | `2s` | Intervalo entre verificações de estabilidade dos arquivos |
-| `TAKESORT_LOG_LEVEL` | `info` | Nível dos logs no modo automático (`debug`, `info`, `warn`, `error`) |
+| `TAKESORT_DEBOUNCE_CHECKS` | `5` | Verificações estáveis seguidas antes de processar um arquivo |
+| `TAKESORT_LOG_LEVEL` | `info` | Nível dos logs (`debug`, `info`, `warn`, `error`) |
+| `TAKESORT_PREVIEW_CACHE_BYTES` | `536870912` | Limite do cache de pré-visualizações (modo web) |
+| `TAKESORT_DONE_RETENTION` | `168h` | Por quanto tempo arquivos importados continuam listados no modo web; `0` mantém para sempre |
 
 Para melhor performance, monte watch e media no mesmo volume/filesystem para que `os.Rename` funcione sem copiar bytes.
 

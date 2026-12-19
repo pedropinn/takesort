@@ -10,12 +10,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/pinn/takesort/internal/capturedate"
 	"github.com/pinn/takesort/internal/classifier"
-	"github.com/pinn/takesort/internal/debounce"
 	"github.com/pinn/takesort/internal/logmsg"
 	"github.com/pinn/takesort/internal/safepath"
 )
@@ -33,7 +33,6 @@ type FileValidator interface {
 // FileMover moves a file to a destination directory.
 type FileMover interface {
 	MoveFile(src, destDir string) error
-	BuildDestPath(mediaDir string, modTime time.Time, fileType classifier.FileType) string
 }
 
 // ProxyProcessor renames and moves a proxy file.
@@ -44,11 +43,6 @@ type ProxyProcessor interface {
 // TrashDeleter deletes a trash file.
 type TrashDeleter interface {
 	DeleteTrash(path string) error
-}
-
-// UnknownDeleter deletes an unknown file.
-type UnknownDeleter interface {
-	DeleteUnknown(path string) error
 }
 
 // ConflictChecker detects and handles file name conflicts.
@@ -72,11 +66,6 @@ type DirCleaner interface {
 	CleanEmptyDirs(rootDir string, ignoreDirs []string) error
 }
 
-// DateExtractor extracts a date from a filename.
-type DateExtractor interface {
-	ExtractDate(filename string) (time.Time, bool)
-}
-
 // Deps holds all injected dependencies for the Orchestrator.
 type Deps struct {
 	Classifier       FileClassifier
@@ -84,12 +73,10 @@ type Deps struct {
 	Mover            FileMover
 	Proxy            ProxyProcessor
 	Trash            TrashDeleter
-	UnknownDeleter   UnknownDeleter
 	Conflict         ConflictChecker
 	ErrorSink        ErrorSink
 	Watcher          EventSource
 	DirCleaner       DirCleaner
-	DateExtractor    DateExtractor
 	Logger           *slog.Logger
 	StateDir         string
 	MediaDir         string
@@ -104,6 +91,7 @@ type Deps struct {
 type Orchestrator struct {
 	layoutMu sync.Mutex
 	deps     Deps
+	store    *layout.Store
 }
 
 // New creates an Orchestrator with the provided dependencies.
@@ -111,10 +99,16 @@ func New(deps Deps) *Orchestrator {
 	if deps.DebounceChecks == 0 {
 		deps.DebounceChecks = 4
 	}
-	return &Orchestrator{deps: deps}
+	data := deps.StateDir
+	if data == "" {
+		data = appdata.State(deps.WatchDir)
+	}
+	// One catalog per process lets layout.Store reuse its in-memory copy.
+	return &Orchestrator{deps: deps, store: layout.New(deps.MediaDir, deps.WatchDir, data)}
 }
 
-// ProcessFile runs the full pipeline for a single file.
+// ProcessFile runs the full pipeline for a single file. Failures are logged
+// once, with structured error details.
 func (o *Orchestrator) ProcessFile(path string) (result error) {
 	if appdata.Contains(path, appdata.Root(o.deps.WatchDir)) {
 		return nil
@@ -124,106 +118,114 @@ func (o *Orchestrator) ProcessFile(path string) (result error) {
 	defer func() {
 		result = importerr.Wrap(importerr.UnexpectedError, result)
 		if result != nil {
-			o.deps.Logger.Error("import failure", "file", path, "errors", importerr.Details(result))
+			o.deps.Logger.Error(logmsg.FileProcessFailed, "file", path, "errors", importerr.Details(result))
 		}
 	}()
 	logger := o.deps.Logger.With("file", filepath.Base(path))
 
-	// 0. Reject symlinks
+	ft, handled, err := o.triage(path, logger)
+	if handled || err != nil {
+		return err
+	}
+	logger = logger.With("type", ft)
+
+	// Resolve date from metadata, filename or ModTime (see capturedate.Resolved).
+	info, err := os.Stat(path)
+	if err != nil {
+		logger.Error(logmsg.FileStatFailed, "error", err)
+		return o.deps.ErrorSink.MoveToErrors(path, o.deps.ErrorsDir)
+	}
+	date, source := capturedate.Resolve(context.Background(), path, info.ModTime())
+	logger = logger.With("date", date.Format("2006-01-02"), "source", source)
+	logger.Info(logmsg.FileDateResolved)
+
+	t, err := o.destination(path, ft, date, logger)
+	if err != nil {
+		return err
+	}
+	if o.deps.Conflict.HasConflict(t.file) {
+		logger.Warn(logmsg.FileConflictDetected, "dest", t.file)
+		return o.deps.Conflict.MoveToConflicts(path, o.deps.ConflictDir)
+	}
+	return o.importFile(path, ft, t, logger)
+}
+
+// triage rejects, deletes or classifies a file. handled reports that the file
+// was dealt with and needs no import.
+func (o *Orchestrator) triage(path string, logger *slog.Logger) (ft classifier.FileType, handled bool, err error) {
 	if safepath.IsSymlink(path) {
 		logger.Warn(logmsg.FileSymlinkRejected)
-		return o.deps.ErrorSink.MoveToErrors(path, o.deps.ErrorsDir)
+		return ft, true, o.deps.ErrorSink.MoveToErrors(path, o.deps.ErrorsDir)
 	}
-
-	// 1. Validate
 	if reject, reason := o.deps.Validator.ShouldReject(path); reject {
 		logger.Warn(logmsg.FileValidationFailed, "reason", reason)
-		return o.deps.ErrorSink.MoveToErrors(path, o.deps.ErrorsDir)
+		return ft, true, o.deps.ErrorSink.MoveToErrors(path, o.deps.ErrorsDir)
 	}
-
-	// 2. Classify
-	ft := o.deps.Classifier.Classify(path)
-	logger = logger.With("type", ft)
-	logger.Info(logmsg.FileClassified)
-
-	// 3. Unknown -> delete
-	if ft == classifier.Unknown {
-		logger.Warn(logmsg.FileUnknownDeleting)
-		return o.deps.UnknownDeleter.DeleteUnknown(path)
-	}
-
-	// 4. Trash -> delete
-	if ft == classifier.Trash {
+	ft = o.deps.Classifier.Classify(path)
+	logger.Info(logmsg.FileClassified, "type", ft)
+	switch ft {
+	case classifier.Unknown: // card leftovers (logs, sidecars); media is always classified
+		logger.Info(logmsg.FileUnknownDeleting)
+		return ft, true, o.deps.Trash.DeleteTrash(path)
+	case classifier.Trash:
 		logger.Info(logmsg.FileTrashDeleting)
-		return o.deps.Trash.DeleteTrash(path)
+		return ft, true, o.deps.Trash.DeleteTrash(path)
 	}
+	return ft, false, nil
+}
 
-	// 5. Resolve date: try filename extraction first, fall back to ModTime
-	var fileDate time.Time
-	var dateSource string
-	if o.deps.DateExtractor != nil {
-		if extracted, ok := o.deps.DateExtractor.ExtractDate(filepath.Base(path)); ok {
-			fileDate = extracted
-			dateSource = "filename"
-		}
-	}
-	if fileDate.IsZero() {
-		info, err := os.Lstat(path)
-		if err != nil {
-			logger.Error(logmsg.FileStatFailed, "error", err)
-			return o.deps.ErrorSink.MoveToErrors(path, o.deps.ErrorsDir)
-		}
-		fileDate = info.ModTime()
-		dateSource = "modtime"
-	}
-	if info, e := os.Stat(path); e == nil {
-		fileDate, dateSource = capturedate.Resolve(context.Background(), path, info.ModTime())
-	}
-	logger.Info(logmsg.FileDateResolved, "date", fileDate.Format("2006-01-02"), "source", dateSource)
+// target is where a file will be published inside the media root.
+type target struct {
+	group   string         // YYYY/YYYY-MM-DD
+	profile layout.Profile // day folder profile after this import
+	dir     string         // absolute destination directory
+	file    string         // absolute destination file
+	rel     string         // file relative to the media root
+}
 
-	// 6. Build dest path
+// destination consults the layout catalog for the day folder of date.
+func (o *Orchestrator) destination(path string, ft classifier.FileType, date time.Time, logger *slog.Logger) (target, error) {
 	catalog := o.catalog()
-	group := filepath.Join(fileDate.Format("2006"), fileDate.Format("2006-01-02"))
+	t := target{group: filepath.Join(date.Format("2006"), date.Format("2006-01-02"))}
 	if err := catalog.Recover(); err != nil {
-		return err
+		return t, err
 	}
 	profile := layout.Profile{}
 	profile.Include(ft)
-	profile, _, err := catalog.Preview(group, profile, nil)
+	profile, _, err := catalog.Preview(t.group, profile, nil)
 	if err != nil {
-		return err
+		return t, err
 	}
-	warnings, err := catalog.Warnings(group, nil)
+	warnings, err := catalog.Warnings(t.group, nil)
 	if err != nil {
-		return err
+		return t, err
 	}
 	for _, warning := range warnings {
 		logger.Warn(warning.Technical, "code", warning.Code)
 	}
-	destDir := filepath.Join(o.deps.MediaDir, group, profile.Folder(ft))
+	t.profile = profile
+	t.dir = filepath.Join(o.deps.MediaDir, t.group, profile.Folder(ft))
 	name := filepath.Base(path)
 	if ft == classifier.Proxy {
-		name = name[:len(name)-len(filepath.Ext(name))] + ".mp4"
+		name = strings.TrimSuffix(name, filepath.Ext(name)) + ".mp4"
 	}
-	destFile := filepath.Join(destDir, name)
-	rel, e := filepath.Rel(o.deps.MediaDir, destFile)
-	if e != nil {
-		return e
+	t.file = filepath.Join(t.dir, name)
+	if t.rel, err = filepath.Rel(o.deps.MediaDir, t.file); err != nil {
+		return t, err
 	}
-	if e = catalog.Validate(rel); e != nil {
-		return e
-	}
+	return t, catalog.Validate(t.rel)
+}
 
-	if o.deps.Conflict.HasConflict(destFile) {
-		logger.Warn(logmsg.FileConflictDetected, "dest", destFile)
-		return o.deps.Conflict.MoveToConflicts(path, o.deps.ConflictDir)
-	}
-
-	if err = catalog.Apply(group, profile, nil); err != nil {
+// importFile applies the day layout, journals the import and publishes the
+// file. The catalog entry is registered only after a successful move; on
+// failure the journal is recovered.
+func (o *Orchestrator) importFile(path string, ft classifier.FileType, t target, logger *slog.Logger) (result error) {
+	catalog := o.catalog()
+	if err := catalog.Apply(t.group, t.profile, nil); err != nil {
 		return err
 	}
-	entry := layout.Entry{ID: "auto:" + rel, Group: group, Path: rel, Kind: ft}
-	if err = catalog.BeginImport(path, &entry); err != nil {
+	entry := layout.Entry{ID: "auto:" + t.rel, Group: t.group, Path: t.rel, Kind: ft}
+	if err := catalog.BeginImport(path, &entry); err != nil {
 		return err
 	}
 	defer func() {
@@ -234,25 +236,12 @@ func (o *Orchestrator) ProcessFile(path string) (result error) {
 			result = errors.Join(result, catalog.Recover())
 		}
 	}()
-
-	// 8-9. Move proxy
 	if ft == classifier.Proxy {
-		logger.Info(logmsg.FileProxyProcessing, "dest", destDir, "date", fileDate.Format("2006-01-02"), "source", dateSource)
-		if err := o.deps.Proxy.ProcessProxy(path, destDir); err != nil {
-			logger.Error(logmsg.FileProxyFailed, "error", err, "errors", importerr.Details(importerr.Wrap(importerr.PublishRename, err)))
-			return importerr.Wrap(importerr.PublishRename, err)
-		}
-		return nil
+		logger.Info(logmsg.FileProxyProcessing, "dest", t.dir)
+		return importerr.Wrap(importerr.PublishRename, o.deps.Proxy.ProcessProxy(path, t.dir))
 	}
-
-	// 10. Regular move
-	logger.Info(logmsg.FileMoving, "dest", destDir, "date", fileDate.Format("2006-01-02"), "source", dateSource)
-	if err := o.deps.Mover.MoveFile(path, destDir); err != nil {
-		logger.Error(logmsg.FileMoveFailed, "error", err, "errors", importerr.Details(importerr.Wrap(importerr.CopyWrite, err)))
-		return importerr.Wrap(importerr.CopyWrite, err)
-	}
-
-	return nil
+	logger.Info(logmsg.FileMoving, "dest", t.dir)
+	return importerr.Wrap(importerr.CopyWrite, o.deps.Mover.MoveFile(path, t.dir))
 }
 
 // Run starts the orchestrator loop, consuming events until ctx is cancelled.
@@ -275,27 +264,20 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 
 	ignoreDirs := []string{o.deps.ConflictDir, appdata.Root(o.deps.WatchDir)}
 
-	// Process orphan files left in watch dir from previous runs
+	q := newQueue(ctx, o, ignoreDirs)
+	go q.process()
+
+	// Orphans left in the watch dir by previous runs are debounced together and
+	// imported before new events are consumed.
 	orphans, err := ScanExisting(o.deps.WatchDir, ignoreDirs, o.deps.Logger)
 	if err != nil {
 		o.deps.Logger.Error(logmsg.OrphanScanFailed, "error", err)
 	} else if len(orphans) > 0 {
 		o.deps.Logger.Info(logmsg.OrphanProcessingStarted, "count", len(orphans))
 		for _, path := range orphans {
-			o.deps.Logger.Debug(logmsg.DebounceStarted, "path", path)
-			if err := debounce.WaitForStability(ctx, path, o.deps.DebounceInterval, o.deps.DebounceChecks); err != nil {
-				if err == debounce.ErrFileDisappeared {
-					o.deps.Logger.Warn(logmsg.OrphanDebounceDisappeared, "path", path)
-					continue
-				}
-				o.deps.Logger.Error(logmsg.OrphanDebounceFailed, "path", path, "error", err)
-				continue
-			}
-			o.deps.Logger.Debug(logmsg.DebounceComplete, "path", path)
-			if err := o.ProcessFile(path); err != nil {
-				o.deps.Logger.Error(logmsg.OrphanProcessFailed, "path", path, "error", err)
-			}
+			q.add(path)
 		}
+		q.wait()
 	}
 
 	// Clean up any empty subdirectories left after orphan processing
@@ -303,61 +285,43 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 		o.deps.Logger.Error(logmsg.CleanupAfterOrphansFailed, "error", err)
 	}
 
-	// Periodic cleanup of empty conflicts/errors directories
-	go func() {
-		ticker := time.NewTicker(30 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if err := os.Remove(o.deps.ErrorsDir); err == nil {
-					o.deps.Logger.Info(logmsg.CleanupErrorsDirRemoved)
-				}
-				if err := os.Remove(o.deps.ConflictDir); err == nil {
-					o.deps.Logger.Info(logmsg.CleanupConflictsDirRemoved)
-				}
-			}
-		}
-	}()
+	go o.removeEmptySinks(ctx)
 
 	events := o.deps.Watcher.Events()
 	for {
 		select {
 		case <-ctx.Done():
 			o.deps.Logger.Info(logmsg.OrchestratorStopping)
+			q.wait()
 			return nil
 		case path, ok := <-events:
 			if !ok {
+				q.wait()
 				return nil
 			}
-			o.deps.Logger.Debug(logmsg.DebounceStarted, "path", path)
-			if err := debounce.WaitForStability(ctx, path, o.deps.DebounceInterval, o.deps.DebounceChecks); err != nil {
-				if err == debounce.ErrFileDisappeared {
-					o.deps.Logger.Warn(logmsg.DebounceFileDisappeared, "path", path)
-					continue
-				}
-				o.deps.Logger.Error(logmsg.DebounceFailed, "path", path, "error", err)
-				continue
-			}
-			o.deps.Logger.Debug(logmsg.DebounceComplete, "path", path)
-			if err := o.ProcessFile(path); err != nil {
-				o.deps.Logger.Error(logmsg.FileProcessFailed, "path", path, "error", err)
-			}
+			q.add(path)
+		}
+	}
+}
 
-			// Clean up any empty subdirectories after processing
-			if err := o.deps.DirCleaner.CleanEmptyDirs(o.deps.WatchDir, ignoreDirs); err != nil {
-				o.deps.Logger.Error(logmsg.CleanupAfterFileFailed, "error", err)
+// removeEmptySinks periodically removes the conflicts and errors directories
+// once they are empty, so the inbox only shows them when they hold files.
+func (o *Orchestrator) removeEmptySinks(ctx context.Context) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := os.Remove(o.deps.ErrorsDir); err == nil {
+				o.deps.Logger.Info(logmsg.CleanupErrorsDirRemoved)
+			}
+			if err := os.Remove(o.deps.ConflictDir); err == nil {
+				o.deps.Logger.Info(logmsg.CleanupConflictsDirRemoved)
 			}
 		}
 	}
 }
 
-func (o *Orchestrator) catalog() *layout.Store {
-	data := o.deps.StateDir
-	if data == "" {
-		data = appdata.State(o.deps.WatchDir)
-	}
-	return layout.New(o.deps.MediaDir, o.deps.WatchDir, data)
-}
+func (o *Orchestrator) catalog() *layout.Store { return o.store }

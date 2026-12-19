@@ -7,14 +7,12 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
-	"time"
 
 	"github.com/pinn/takesort/internal/appdata"
 	"github.com/pinn/takesort/internal/classifier"
 	"github.com/pinn/takesort/internal/cleanup"
 	"github.com/pinn/takesort/internal/config"
 	"github.com/pinn/takesort/internal/conflict"
-	"github.com/pinn/takesort/internal/dateextract"
 	"github.com/pinn/takesort/internal/errsink"
 	"github.com/pinn/takesort/internal/logger"
 	"github.com/pinn/takesort/internal/logmsg"
@@ -32,7 +30,7 @@ var version = "dev"
 type classifierAdapter struct{}
 
 func (classifierAdapter) Classify(filename string) classifier.FileType {
-	return classifier.Classify(filename)
+	return classifier.ClassifyInput(filename)
 }
 
 type validatorAdapter struct{}
@@ -47,10 +45,6 @@ func (moverAdapter) MoveFile(src, destDir string) error {
 	return mover.MoveFile(src, destDir)
 }
 
-func (moverAdapter) BuildDestPath(mediaDir string, modTime time.Time, ft classifier.FileType) string {
-	return mover.BuildDestPath(mediaDir, modTime, ft)
-}
-
 type proxyAdapter struct{}
 
 func (proxyAdapter) ProcessProxy(src, destDir string) error {
@@ -60,12 +54,6 @@ func (proxyAdapter) ProcessProxy(src, destDir string) error {
 type trashAdapter struct{}
 
 func (trashAdapter) DeleteTrash(path string) error {
-	return trash.DeleteTrash(path)
-}
-
-type unknownDeleterAdapter struct{}
-
-func (unknownDeleterAdapter) DeleteUnknown(path string) error {
 	return trash.DeleteTrash(path)
 }
 
@@ -91,12 +79,6 @@ func (dirCleanerAdapter) CleanEmptyDirs(rootDir string, ignoreDirs []string) err
 	return cleanup.CleanEmptyDirs(rootDir, ignoreDirs)
 }
 
-type dateExtractAdapter struct{}
-
-func (dateExtractAdapter) ExtractDate(filename string) (time.Time, bool) {
-	return dateextract.ExtractDate(filename)
-}
-
 func main() {
 	cfg, err := config.Load()
 	if err != nil {
@@ -104,19 +86,11 @@ func main() {
 		os.Exit(1)
 	}
 
-	if cfg.StateDir == appdata.State(cfg.WatchDir) {
-		if err := appdata.MigrateLegacy(cfg.WatchDir, "/state"); err != nil {
-			slog.Error("state migration", "error", err)
-			os.Exit(1)
-		}
-	}
-	for _, dir := range []string{cfg.MediaDir, cfg.WatchDir} {
-		if err := os.MkdirAll(dir, 0750); err != nil {
-			slog.Error("create directory", "path", dir, "error", err)
-			os.Exit(1)
-		}
-	}
 	log := logger.Setup(cfg.LogLevel)
+	if err := appdata.Prepare(cfg.WatchDir, cfg.MediaDir, cfg.StateDir); err != nil {
+		log.Error("startup", "error", err)
+		os.Exit(1)
+	}
 
 	log.Info(logmsg.StartupBegin,
 		"version", version,
@@ -142,12 +116,10 @@ func main() {
 		Mover:            moverAdapter{},
 		Proxy:            proxyAdapter{},
 		Trash:            trashAdapter{},
-		UnknownDeleter:   unknownDeleterAdapter{},
 		Conflict:         conflictAdapter{},
 		ErrorSink:        errsinkAdapter{},
 		Watcher:          w,
 		DirCleaner:       dirCleanerAdapter{},
-		DateExtractor:    dateExtractAdapter{},
 		Logger:           log,
 		StateDir:         cfg.StateDir,
 		MediaDir:         cfg.MediaDir,

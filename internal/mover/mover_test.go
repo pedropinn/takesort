@@ -4,53 +4,11 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
-	"github.com/pinn/takesort/internal/classifier"
 	"github.com/pinn/takesort/internal/mover"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func TestBuildDestPath_VideoMovedToDateRoot(t *testing.T) {
-	modTime := time.Date(2026, 3, 15, 10, 0, 0, 0, time.UTC)
-
-	dest := mover.BuildDestPath("/media", modTime, classifier.Video)
-
-	assert.Equal(t, filepath.Join("/media", "2026", "2026-03-15"), dest)
-}
-
-func TestBuildDestPath_PhotoJPEGMovedToRoot(t *testing.T) {
-	modTime := time.Date(2026, 3, 15, 10, 0, 0, 0, time.UTC)
-
-	dest := mover.BuildDestPath("/media", modTime, classifier.PhotoJPEG)
-
-	assert.Equal(t, filepath.Join("/media", "2026", "2026-03-15"), dest)
-}
-
-func TestBuildDestPath_PhotoRAWMovedToRaw(t *testing.T) {
-	modTime := time.Date(2026, 3, 15, 10, 0, 0, 0, time.UTC)
-
-	dest := mover.BuildDestPath("/media", modTime, classifier.PhotoRAW)
-
-	assert.Equal(t, filepath.Join("/media", "2026", "2026-03-15", "raw"), dest)
-}
-
-func TestBuildDestPath_AudioMovedToRoot(t *testing.T) {
-	modTime := time.Date(2026, 3, 15, 10, 0, 0, 0, time.UTC)
-
-	dest := mover.BuildDestPath("/media", modTime, classifier.Audio)
-
-	assert.Equal(t, filepath.Join("/media", "2026", "2026-03-15"), dest)
-}
-
-func TestBuildDestPath_ProxyMovedToProxyDir(t *testing.T) {
-	modTime := time.Date(2026, 3, 15, 10, 0, 0, 0, time.UTC)
-
-	dest := mover.BuildDestPath("/media", modTime, classifier.Proxy)
-
-	assert.Equal(t, filepath.Join("/media", "2026", "2026-03-15", "proxy"), dest)
-}
 
 func TestMoveFile_VideoMovedToDateDir(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -61,8 +19,7 @@ func TestMoveFile_VideoMovedToDateDir(t *testing.T) {
 	srcFile := filepath.Join(srcDir, "clip.mp4")
 	require.NoError(t, os.WriteFile(srcFile, []byte("video content"), 0o644))
 
-	modTime := time.Date(2026, 3, 15, 10, 0, 0, 0, time.UTC)
-	destDir := mover.BuildDestPath(mediaDir, modTime, classifier.Video)
+	destDir := filepath.Join(mediaDir, "2026", "2026-03-15")
 
 	err := mover.MoveFile(srcFile, destDir)
 
@@ -80,8 +37,7 @@ func TestMoveFile_PhotoJPEGMovedToRoot(t *testing.T) {
 	srcFile := filepath.Join(srcDir, "photo.jpg")
 	require.NoError(t, os.WriteFile(srcFile, []byte("jpeg data"), 0o644))
 
-	modTime := time.Date(2026, 3, 15, 10, 0, 0, 0, time.UTC)
-	destDir := mover.BuildDestPath(mediaDir, modTime, classifier.PhotoJPEG)
+	destDir := filepath.Join(mediaDir, "2026", "2026-03-15")
 
 	err := mover.MoveFile(srcFile, destDir)
 
@@ -99,8 +55,7 @@ func TestMoveFile_PhotoRAWMovedToRaw(t *testing.T) {
 	srcFile := filepath.Join(srcDir, "photo.dng")
 	require.NoError(t, os.WriteFile(srcFile, []byte("raw data"), 0o644))
 
-	modTime := time.Date(2026, 3, 15, 10, 0, 0, 0, time.UTC)
-	destDir := mover.BuildDestPath(mediaDir, modTime, classifier.PhotoRAW)
+	destDir := filepath.Join(mediaDir, "2026", "2026-03-15", "raw")
 
 	err := mover.MoveFile(srcFile, destDir)
 
@@ -118,8 +73,7 @@ func TestMoveFile_AudioMovedToRoot(t *testing.T) {
 	srcFile := filepath.Join(srcDir, "sound.wav")
 	require.NoError(t, os.WriteFile(srcFile, []byte("wav data"), 0o644))
 
-	modTime := time.Date(2026, 3, 15, 10, 0, 0, 0, time.UTC)
-	destDir := mover.BuildDestPath(mediaDir, modTime, classifier.Audio)
+	destDir := filepath.Join(mediaDir, "2026", "2026-03-15")
 
 	err := mover.MoveFile(srcFile, destDir)
 

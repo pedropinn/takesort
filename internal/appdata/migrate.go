@@ -2,10 +2,30 @@ package appdata
 
 import (
 	"fmt"
+	"github.com/pinn/takesort/internal/fsutil"
 	"io"
 	"os"
 	"path/filepath"
 )
+
+// LegacyStateDir is where state lived before it moved into the inbox.
+const LegacyStateDir = "/state"
+
+// Prepare creates the inbox and media roots and, when state uses the default
+// location inside the inbox, migrates state from LegacyStateDir.
+func Prepare(inbox, media, state string) error {
+	for _, dir := range []string{media, inbox} {
+		if err := os.MkdirAll(dir, 0750); err != nil {
+			return fmt.Errorf("create directory %s: %w", dir, err)
+		}
+	}
+	if state == State(inbox) {
+		if err := MigrateLegacy(inbox, LegacyStateDir); err != nil {
+			return fmt.Errorf("state migration: %w", err)
+		}
+	}
+	return nil
+}
 
 // MigrateLegacy copies recognized state from the old mount on first startup.
 // The old mount is kept intact; a populated new state is never overwritten.
@@ -52,14 +72,14 @@ func MigrateLegacy(inbox, legacy string) error {
 			return err
 		}
 	}
-	if err = syncDir(temp); err != nil {
+	if err = fsutil.SyncDir(temp); err != nil {
 		return err
 	}
 	// Rename can replace only a still-empty directory, preserving concurrent state.
 	if err = os.Rename(temp, target); err != nil {
 		return err
 	}
-	return syncDir(Root(inbox))
+	return fsutil.SyncDir(Root(inbox))
 }
 func copyState(src, dst string) (result error) {
 	in, err := os.Open(src)
@@ -91,12 +111,4 @@ func copyState(src, dst string) (result error) {
 		return fmt.Errorf("legacy state changed during migration")
 	}
 	return out.Sync()
-}
-func syncDir(path string) error {
-	dir, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = dir.Close() }()
-	return dir.Sync()
 }

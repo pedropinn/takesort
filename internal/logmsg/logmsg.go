@@ -44,9 +44,7 @@ const (
 	FileDateResolved     = "date resolved"
 	FileConflictDetected = "conflict detected, redirecting to conflicts"
 	FileProxyProcessing  = "processing proxy file"
-	FileProxyFailed      = "proxy processing failed"
 	FileMoving           = "moving file"
-	FileMoveFailed       = "file move failed"
 	FileProcessFailed    = "file processing failed"
 )
 
@@ -60,11 +58,8 @@ const (
 
 // Orphan processing
 const (
-	OrphanScanFailed          = "orphan scan failed"
-	OrphanProcessingStarted   = "processing orphan files"
-	OrphanDebounceDisappeared = "orphan disappeared during debounce"
-	OrphanDebounceFailed      = "orphan debounce failed"
-	OrphanProcessFailed       = "orphan processing failed"
+	OrphanScanFailed        = "orphan scan failed"
+	OrphanProcessingStarted = "processing orphan files"
 )
 
 // Cleanup

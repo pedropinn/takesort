@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/pinn/takesort/internal/fsutil"
 	"github.com/pinn/takesort/internal/importerr"
 	"io"
 	"os"
@@ -33,7 +34,7 @@ func (s *Service) own(f *File, path string) error {
 	if err != nil {
 		return importerr.Wrap(importerr.TemporaryStat, err)
 	}
-	f.Attempt.Files[rel] = fileIdentity(st)
+	f.Attempt.Files[rel] = fsutil.Identity(st)
 	return s.persist(f)
 }
 
@@ -82,12 +83,12 @@ func (s *Service) rollback(f *File) error {
 			failures = append(failures, importerr.Wrap(importerr.RollbackCleanup, e))
 			continue
 		}
-		if identity == "" || !st.Mode().IsRegular() || fileIdentity(st) != identity {
+		if identity == "" || !st.Mode().IsRegular() || fsutil.Identity(st) != identity {
 			failures = append(failures, importerr.Wrap(importerr.RollbackIdentity, fmt.Errorf("rollback pendente: identidade divergente: %s", path)))
 			continue
 		}
 		if e = os.Remove(path); e == nil {
-			e = syncDir(filepath.Dir(path))
+			e = fsutil.SyncDir(filepath.Dir(path))
 		}
 		if e != nil {
 			failures = append(failures, importerr.Wrap(importerr.RollbackCleanup, fmt.Errorf("limpeza falhou em %s: %w", path, e)))

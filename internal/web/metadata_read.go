@@ -8,7 +8,10 @@ import (
 )
 
 func metadataPending(f *File) bool {
-	return (f.Status == "pending" || f.Status == "error") && (!f.MetadataRead || (capturedate.Eligible(f.Path) && !f.DateRead))
+	if f.Kind == "unknown" || f.Kind == "trash" {
+		return false
+	}
+	return (f.Status == StatusPending || f.Status == StatusError) && (!f.MetadataRead || (capturedate.Eligible(f.Path) && !f.DateRead))
 }
 func (s *Service) enrollMetadata(f *File) {
 	active := false

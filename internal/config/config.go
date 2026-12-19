@@ -16,6 +16,7 @@ const (
 	defaultDebounceInterval = 2 * time.Second
 	defaultDebounceChecks   = 5
 	defaultLogLevel         = "info"
+	defaultHTTPAddr         = ":8080"
 )
 
 var validLogLevels = map[string]bool{
@@ -36,6 +37,11 @@ type Config struct {
 	DebounceInterval time.Duration
 	DebounceChecks   int
 	LogLevel         string
+
+	// Web mode only.
+	HTTPAddr          string
+	PreviewCacheBytes int64         // 0 selects the web default
+	DoneRetention     time.Duration // 0 selects the web default; negative keeps forever
 }
 
 // Load reads configuration from environment variables and applies defaults.
@@ -46,6 +52,7 @@ func Load() (*Config, error) {
 		DebounceInterval: defaultDebounceInterval,
 		DebounceChecks:   defaultDebounceChecks,
 		LogLevel:         defaultLogLevel,
+		HTTPAddr:         defaultHTTPAddr,
 	}
 
 	if v := os.Getenv("TAKESORT_WATCH_DIR"); v != "" {
@@ -90,6 +97,29 @@ func Load() (*Config, error) {
 			return nil, fmt.Errorf("invalid TAKESORT_LOG_LEVEL %q: must be one of debug, info, warn, error", v)
 		}
 		cfg.LogLevel = v
+	}
+
+	if v := os.Getenv("TAKESORT_HTTP_ADDR"); v != "" {
+		cfg.HTTPAddr = v
+	}
+
+	if v := os.Getenv("TAKESORT_PREVIEW_CACHE_BYTES"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n <= 0 {
+			return nil, fmt.Errorf("invalid TAKESORT_PREVIEW_CACHE_BYTES %q: must be a positive byte count", v)
+		}
+		cfg.PreviewCacheBytes = n
+	}
+
+	if v := os.Getenv("TAKESORT_DONE_RETENTION"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return nil, fmt.Errorf("invalid TAKESORT_DONE_RETENTION %q: %w", v, err)
+		}
+		if d == 0 {
+			d = -1 // "0s" means never forget, matching an explicit opt-out
+		}
+		cfg.DoneRetention = d
 	}
 
 	return cfg, nil
