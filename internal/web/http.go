@@ -71,7 +71,19 @@ func (s *Service) Handler() http.Handler {
 		}
 		jsonReply(w, map[string]bool{"ok": true})
 	})
-	mux.HandleFunc("GET /api/files", func(w http.ResponseWriter, r *http.Request) { s.mu.Lock(); defer s.mu.Unlock(); jsonReply(w, s.state) })
+	mux.HandleFunc("GET /api/files", func(w http.ResponseWriter, r *http.Request) {
+		// Encode under the lock for a consistent snapshot, but write to the
+		// client after releasing it, so slow connections never stall the queue.
+		s.mu.Lock()
+		b, err := json.Marshal(s.state)
+		s.mu.Unlock()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(append(b, '\n'))
+	})
 	mux.HandleFunc("GET /api/notifications", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()

@@ -16,7 +16,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -48,6 +47,7 @@ type File struct {
 	ErrorDetails      []importerr.Detail `json:"errorDetails,omitempty"`
 	WarningDetails    []importerr.Detail `json:"warningDetails,omitempty"`
 	CaptureTime       time.Time          `json:"captureTime,omitempty"`
+	DoneAt            time.Time          `json:"doneAt,omitempty"`
 	DateRead          bool               `json:"dateRead"`
 	OutputDigest      string             `json:"outputDigest,omitempty"`
 	MetadataWarning   string             `json:"metadataWarning,omitempty"`
@@ -128,6 +128,7 @@ type Service struct {
 	refreshMu          sync.Mutex
 	lastFullRefresh    time.Time
 	previewLimit       int64
+	doneRetention      time.Duration
 	hubRunning         bool
 	progressMu         sync.Mutex
 	progressCounter    *atomic.Int64
@@ -157,7 +158,15 @@ func newID() string {
 	}
 	return hex.EncodeToString(b[:])
 }
+
+// Open starts a review queue with default Settings.
 func Open(input, media, data string, interval time.Duration, checks int) (*Service, error) {
+	return OpenWithSettings(input, media, data, interval, checks, Settings{})
+}
+
+// OpenWithSettings starts a review queue rooted at input, publishing to media
+// and keeping its state in data.
+func OpenWithSettings(input, media, data string, interval time.Duration, checks int, settings Settings) (*Service, error) {
 	s := &Service{previewWake: make(chan struct{}, 1), metadataWake: make(chan struct{}, 1), input: input, media: media, data: data, interval: interval, checks: checks, observations: map[string]observation{}, now: time.Now}
 	for _, p := range []*string{&s.input, &s.media} {
 		absolute, err := filepath.Abs(*p)
@@ -207,13 +216,13 @@ func Open(input, media, data string, interval time.Duration, checks int) (*Servi
 	if err := s.layout.Recover(); err != nil {
 		return nil, err
 	}
-	s.previewLimit = 512 << 20
-	if v := os.Getenv("TAKESORT_PREVIEW_CACHE_BYTES"); v != "" {
-		limit, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || limit <= 0 {
-			return nil, fmt.Errorf("TAKESORT_PREVIEW_CACHE_BYTES inválido")
-		}
-		s.previewLimit = limit
+	s.previewLimit = settings.PreviewCacheBytes
+	if s.previewLimit <= 0 {
+		s.previewLimit = DefaultPreviewCacheBytes
+	}
+	s.doneRetention = settings.DoneRetention
+	if s.doneRetention == 0 {
+		s.doneRetention = DefaultDoneRetention
 	}
 	s.state.Files = map[string]*File{}
 	b, e := os.ReadFile(filepath.Join(s.data, "state.json"))

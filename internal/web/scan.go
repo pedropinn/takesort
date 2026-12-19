@@ -32,7 +32,16 @@ func kind(path string) string {
 	return "unknown"
 }
 func (s *Service) scan() error {
+	s.pruneHistory()
 	found := map[string]bool{}
+	// Index the files still tracked in the inbox once per scan, instead of a
+	// linear search over the whole state for every walked file.
+	active := make(map[string]*File, len(s.state.Files))
+	for _, f := range s.state.Files {
+		if f.Status != "done" {
+			active[f.Path] = f
+		}
+	}
 	e := filepath.WalkDir(s.input, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -71,14 +80,7 @@ func (s *Service) scan() error {
 			obs = observation{Size: st.Size(), Modified: st.ModTime(), Count: 1}
 		}
 		s.observations[rel] = obs
-		var old *File
-		for _, f := range s.state.Files {
-			if f.Path == rel && f.Status != "done" {
-				old = f
-				break
-			}
-		}
-		if old != nil {
+		if old := active[rel]; old != nil {
 			old.Kind = kind(path)
 			if old.MetadataEdit != nil && (old.MetadataEdit.Status == "queued" || old.MetadataEdit.Status == "writing") {
 				return nil

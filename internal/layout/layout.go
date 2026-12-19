@@ -453,6 +453,26 @@ func (s *Store) Apply(group string, p Profile, seeds []Entry) error {
 }
 func (s *Store) Register(e Entry) error { return s.register(e, false) }
 
+// Adopt records entries the catalog does not know yet, such as imports made
+// before the catalog existed, without verifying them again.
+func (s *Store) Adopt(entries []Entry) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, err := s.load()
+	if err != nil {
+		return err
+	}
+	before := len(st.Entries)
+	s.seed(&st, entries)
+	if len(st.Entries) == before {
+		return nil
+	}
+	return s.save(st)
+}
+
 // RegisterVerified accepts a digest already verified by the import publisher.
 func (s *Store) RegisterVerified(e Entry) error { return s.register(e, true) }
 func (s *Store) register(e Entry, verified bool) error {

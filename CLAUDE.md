@@ -84,6 +84,7 @@ Module: `github.com/pinn/takesort`. Both binaries share config, layout catalog, 
 | `TAKESORT_LOG_LEVEL` | `info` | debug, info, warn, error |
 | `TAKESORT_HTTP_ADDR` | `:8080` | web mode listen address |
 | `TAKESORT_PREVIEW_CACHE_BYTES` | `536870912` | web preview cache limit |
+| `TAKESORT_DONE_RETENTION` | `168h` | How long imported files stay in the web state (`0` = forever); never pruned during an import or armed cleanup |
 | `TZ` | — | Zone for capture dates (falls back to local, then America/Sao_Paulo) |
 
 Derived: conflicts `{inbox}/conflicts`, errors `{inbox}/conflicts/errors`, previews `{inbox}/app/previews`. Mount inbox and media on the same filesystem so publishing uses hard links instead of copies.

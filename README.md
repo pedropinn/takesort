@@ -73,7 +73,10 @@ services:
 | `TAKESORT_STATE_DIR` | `/media/temp/app/state` | Catálogo de importações, recuperação e fila; por padrão, acompanha `TAKESORT_WATCH_DIR` |
 | `TAKESORT_HTTP_ADDR` | `:8080` | Endereço HTTP da interface |
 | `TAKESORT_DEBOUNCE_INTERVAL` | `2s` | Intervalo entre verificações de estabilidade dos arquivos |
-| `TAKESORT_LOG_LEVEL` | `info` | Nível dos logs no modo automático (`debug`, `info`, `warn`, `error`) |
+| `TAKESORT_DEBOUNCE_CHECKS` | `5` | Verificações estáveis seguidas antes de processar um arquivo |
+| `TAKESORT_LOG_LEVEL` | `info` | Nível dos logs (`debug`, `info`, `warn`, `error`) |
+| `TAKESORT_PREVIEW_CACHE_BYTES` | `536870912` | Limite do cache de pré-visualizações (modo web) |
+| `TAKESORT_DONE_RETENTION` | `168h` | Por quanto tempo arquivos importados continuam listados no modo web; `0` mantém para sempre |
 
 Para melhor performance, monte watch e media no mesmo volume/filesystem para que `os.Rename` funcione sem copiar bytes.
 

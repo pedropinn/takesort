@@ -17,12 +17,6 @@ import (
 
 var version = "dev"
 
-func env(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return fallback
-}
 func main() {
 	cfg, e := config.Load()
 	if e != nil {
@@ -36,7 +30,7 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	s, e := web.Open(cfg.WatchDir, cfg.MediaDir, cfg.StateDir, cfg.DebounceInterval, cfg.DebounceChecks)
+	s, e := web.OpenWithSettings(cfg.WatchDir, cfg.MediaDir, cfg.StateDir, cfg.DebounceInterval, cfg.DebounceChecks, web.Settings{PreviewCacheBytes: cfg.PreviewCacheBytes, DoneRetention: cfg.DoneRetention})
 	if e != nil {
 		slog.Error("queue", "error", e)
 		os.Exit(1)
@@ -45,7 +39,7 @@ func main() {
 	defer stop()
 	done := make(chan struct{})
 	go func() { defer close(done); s.Run(ctx) }()
-	server := &http.Server{Addr: env("TAKESORT_HTTP_ADDR", ":8080"), Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
+	server := &http.Server{Addr: cfg.HTTPAddr, Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 15*time.Second)

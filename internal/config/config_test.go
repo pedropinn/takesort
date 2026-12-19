@@ -110,3 +110,41 @@ func TestStateFollowsCustomInbox(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "/legacy/state", cfg.StateDir)
 }
+
+func TestLoad_WebSettings(t *testing.T) {
+	t.Setenv("TAKESORT_HTTP_ADDR", "")
+	t.Setenv("TAKESORT_PREVIEW_CACHE_BYTES", "")
+	t.Setenv("TAKESORT_DONE_RETENTION", "")
+	cfg, err := config.Load()
+	require.NoError(t, err)
+	assert.Equal(t, ":8080", cfg.HTTPAddr)
+	assert.Zero(t, cfg.PreviewCacheBytes)
+	assert.Zero(t, cfg.DoneRetention)
+
+	t.Setenv("TAKESORT_HTTP_ADDR", "127.0.0.1:9000")
+	t.Setenv("TAKESORT_PREVIEW_CACHE_BYTES", "1048576")
+	t.Setenv("TAKESORT_DONE_RETENTION", "72h")
+	cfg, err = config.Load()
+	require.NoError(t, err)
+	assert.Equal(t, "127.0.0.1:9000", cfg.HTTPAddr)
+	assert.Equal(t, int64(1048576), cfg.PreviewCacheBytes)
+	assert.Equal(t, 72*time.Hour, cfg.DoneRetention)
+
+	t.Setenv("TAKESORT_DONE_RETENTION", "0")
+	cfg, err = config.Load()
+	require.NoError(t, err)
+	assert.Negative(t, cfg.DoneRetention, "0 keeps history forever")
+}
+
+func TestLoad_InvalidWebSettings(t *testing.T) {
+	for key, value := range map[string]string{
+		"TAKESORT_PREVIEW_CACHE_BYTES": "-1",
+		"TAKESORT_DONE_RETENTION":      "soon",
+	} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv(key, value)
+			_, err := config.Load()
+			assert.Error(t, err)
+		})
+	}
+}

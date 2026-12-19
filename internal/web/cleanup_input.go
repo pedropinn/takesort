@@ -181,6 +181,7 @@ func (s *Service) finalCleanup() error {
 		delete(inventory, path)
 		f := s.state.Files[files[path].ID]
 		f.Status = "done"
+		f.DoneAt = s.now()
 		f.Destination = "DELETE"
 		f.Error = ""
 		f.ErrorDetails = nil
@@ -202,6 +203,9 @@ func (s *Service) finalCleanup() error {
 	// A crash may occur after unlink but before saving that residue's status.
 	for _, f := range s.state.Files {
 		if f.Kind == "unknown" || f.Kind == "trash" {
+			if f.Status != "done" {
+				f.DoneAt = s.now()
+			}
 			f.Status, f.Destination, f.Error = "done", "DELETE", ""
 			f.ErrorDetails = nil
 			s.finishProgress(f)

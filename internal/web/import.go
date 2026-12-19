@@ -396,6 +396,9 @@ func (s *Service) persist(f *File) (result error) {
 		}
 	}()
 	copy := *f
+	if copy.Status == "done" && copy.DoneAt.IsZero() {
+		copy.DoneAt = s.now()
+	}
 	if f.Attempt != nil {
 		copy.Attempt = &MoveAttempt{Files: map[string]string{}}
 		for path, identity := range f.Attempt.Files {
