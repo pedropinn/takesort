@@ -52,12 +52,6 @@ func (trashAdapter) DeleteTrash(path string) error {
 	return trash.DeleteTrash(path)
 }
 
-type unknownDeleterAdapter struct{}
-
-func (unknownDeleterAdapter) DeleteUnknown(path string) error {
-	return trash.DeleteTrash(path)
-}
-
 type conflictAdapter struct{}
 
 func (conflictAdapter) HasConflict(destPath string) bool {
@@ -97,7 +91,6 @@ func newTestOrchestrator(mediaDir, watchDir, conflictDir, errorsDir string) *orc
 		Mover:            moverAdapter{},
 		Proxy:            proxyAdapter{},
 		Trash:            trashAdapter{},
-		UnknownDeleter:   unknownDeleterAdapter{},
 		Conflict:         conflictAdapter{},
 		ErrorSink:        errsinkAdapter{},
 		Watcher:          &fakeEvents{ch: make(chan string)},
@@ -176,7 +169,7 @@ func TestProcessFile_THMDeletedAfterClassification(t *testing.T) {
 	assert.NoFileExists(t, srcFile)
 }
 
-func TestProcessFile_UnknownExtensionDeleted(t *testing.T) {
+func TestProcessFile_UnknownExtensionMovedToErrors(t *testing.T) {
 	tmpDir := t.TempDir()
 	watchDir := filepath.Join(tmpDir, "temp")
 	mediaDir := filepath.Join(tmpDir, "media")
@@ -193,8 +186,8 @@ func TestProcessFile_UnknownExtensionDeleted(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.NoFileExists(t, srcFile)
-	// Unknown files are now deleted, not moved to errors
-	assert.NoFileExists(t, filepath.Join(errorsDir, "readme.xyz"))
+	// Unknown files are kept for manual review instead of being deleted.
+	assert.FileExists(t, filepath.Join(errorsDir, "readme.xyz"))
 }
 
 func TestProcessFile_ZeroSizeStillMovedToErrors(t *testing.T) {

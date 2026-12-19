@@ -36,7 +36,6 @@ func newIntegrationOrchestrator(watchDir, mediaDir, conflictDir, errorsDir strin
 		Mover:            moverAdapter{},
 		Proxy:            proxyAdapter{},
 		Trash:            trashAdapter{},
-		UnknownDeleter:   unknownDeleterAdapter{},
 		Conflict:         conflictAdapter{},
 		ErrorSink:        errsinkAdapter{},
 		Watcher:          fe,
@@ -289,7 +288,6 @@ func TestIntegration_MoveFailurePreservesOriginal(t *testing.T) {
 		Mover:            failingMoverAdapter{},
 		Proxy:            proxyAdapter{},
 		Trash:            trashAdapter{},
-		UnknownDeleter:   unknownDeleterAdapter{},
 		Conflict:         conflictAdapter{},
 		ErrorSink:        errsinkAdapter{},
 		Watcher:          fe,
@@ -445,9 +443,9 @@ func TestIntegration_SDCardStructureMixedTypesAndHiddenDirs(t *testing.T) {
 	// Trash file deleted
 	assert.NoFileExists(t, thmFile)
 
-	// Unknown file deleted (not moved to errors)
+	// Unknown file kept for review in the errors directory
 	assert.NoFileExists(t, logFile)
-	assert.NoFileExists(t, filepath.Join(errorsDir, "MISC.log"))
+	assert.FileExists(t, filepath.Join(errorsDir, "MISC.log"))
 
 	// Hidden directories deleted
 	assert.NoDirExists(t, hiddenTrashDir)

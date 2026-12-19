@@ -45,11 +45,6 @@ type TrashDeleter interface {
 	DeleteTrash(path string) error
 }
 
-// UnknownDeleter deletes an unknown file.
-type UnknownDeleter interface {
-	DeleteUnknown(path string) error
-}
-
 // ConflictChecker detects and handles file name conflicts.
 type ConflictChecker interface {
 	HasConflict(destPath string) bool
@@ -78,7 +73,6 @@ type Deps struct {
 	Mover            FileMover
 	Proxy            ProxyProcessor
 	Trash            TrashDeleter
-	UnknownDeleter   UnknownDeleter
 	Conflict         ConflictChecker
 	ErrorSink        ErrorSink
 	Watcher          EventSource
@@ -139,10 +133,10 @@ func (o *Orchestrator) ProcessFile(path string) (result error) {
 	logger = logger.With("type", ft)
 	logger.Info(logmsg.FileClassified)
 
-	// 3. Unknown -> delete
+	// 3. Unknown -> errors dir, kept for manual review
 	if ft == classifier.Unknown {
-		logger.Warn(logmsg.FileUnknownDeleting)
-		return o.deps.UnknownDeleter.DeleteUnknown(path)
+		logger.Warn(logmsg.FileUnknownRejected)
+		return o.deps.ErrorSink.MoveToErrors(path, o.deps.ErrorsDir)
 	}
 
 	// 4. Trash -> delete

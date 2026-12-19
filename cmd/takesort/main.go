@@ -57,12 +57,6 @@ func (trashAdapter) DeleteTrash(path string) error {
 	return trash.DeleteTrash(path)
 }
 
-type unknownDeleterAdapter struct{}
-
-func (unknownDeleterAdapter) DeleteUnknown(path string) error {
-	return trash.DeleteTrash(path)
-}
-
 type conflictAdapter struct{}
 
 func (conflictAdapter) HasConflict(destPath string) bool {
@@ -130,7 +124,6 @@ func main() {
 		Mover:            moverAdapter{},
 		Proxy:            proxyAdapter{},
 		Trash:            trashAdapter{},
-		UnknownDeleter:   unknownDeleterAdapter{},
 		Conflict:         conflictAdapter{},
 		ErrorSink:        errsinkAdapter{},
 		Watcher:          w,

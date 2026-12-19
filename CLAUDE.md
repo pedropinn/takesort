@@ -64,7 +64,7 @@ Module: `github.com/pinn/takesort`. Both binaries share config, layout catalog, 
 1. Skip anything inside `{inbox}/app`
 2. **Reject symlinks** → `{inbox}/conflicts/errors/`
 3. **Validate** — zero-size or no-extension → errors dir
-4. **Classify** — Unknown → **deleted**, Trash → deleted
+4. **Classify** — Unknown → errors dir (kept for review), Trash → deleted
 5. **Resolve date** — `capturedate.Resolve` (DJI/360 files use ModTime; others metadata, then filename, then ModTime)
 6. **Layout** — recover journal, preview/apply the day profile, compute destination
 7. **Conflict** — destination exists → `{inbox}/conflicts/`
@@ -98,7 +98,7 @@ Derived: conflicts `{inbox}/conflicts`, errors `{inbox}/conflicts/errors`, previ
 | `.dng`, `.arw` | PhotoRAW | `{date}/raw/` |
 | `.wav` | Audio | `{date}/` |
 | `.thm`, `.srt`, Sony `M4ROOT/THMBNL/*` | Trash | Deleted |
-| other | Unknown | Deleted (no-web) / listed but never auto-imported (web) |
+| other | Unknown | `{inbox}/conflicts/errors/` (no-web) / listed but never auto-imported (web) |
 
 Classification is case-insensitive. Sony card paths are only recognized by `classifier.ClassifyInput` (used by the web queue). When a day mixes types, `layout` may move existing files into subfolders; see `layout.Profile.Folder`.
 
