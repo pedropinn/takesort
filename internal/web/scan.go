@@ -73,56 +73,7 @@ func (s *Service) scan() error {
 		}
 		rel, _ := filepath.Rel(s.input, path)
 		found[rel] = true
-		obs := s.observations[rel]
-		if obs.Size == st.Size() && obs.Modified.Equal(st.ModTime()) {
-			obs.Count++
-		} else {
-			obs = observation{Size: st.Size(), Modified: st.ModTime(), Count: 1}
-		}
-		s.observations[rel] = obs
-		if old := active[rel]; old != nil {
-			old.Kind = kind(path)
-			if old.MetadataEdit != nil && (old.MetadataEdit.Status == EditQueued || old.MetadataEdit.Status == EditWriting) {
-				return nil
-			}
-			if old.Status == StatusMoving || old.Status == StatusQueued {
-				return nil
-			}
-			if old.Size != st.Size() || !old.Modified.Equal(st.ModTime()) {
-				old.Size = st.Size()
-				old.Modified = st.ModTime()
-				old.MetadataRead = false
-				old.DateRead = false
-				old.MetadataVersion++
-				old.MetadataAttempts = 0
-				old.MetadataNext = time.Time{}
-				old.MetadataErrors = nil
-				s.enrollMetadata(old)
-				old.Status = StatusUnstable
-			}
-			if obs.Count < s.checks && old.Status == StatusPending {
-				old.Status = StatusUnstable
-			}
-			if obs.Count >= s.checks && st.Size() > 0 && (old.Status == StatusUnstable || old.Status == StatusMissing) {
-				old.Status = StatusPending
-			}
-			if old.Kind == "unknown" || old.Kind == "trash" {
-				old.MetadataRead, old.DateRead = true, true
-				old.MetadataErrors = nil
-			}
-			refreshDate(old)
-			return nil
-		}
-		if obs.Count < s.checks || (st.Size() == 0 && kind(path) != "unknown" && kind(path) != "trash") {
-			return nil
-		}
-		date, source := automaticDate(rel, st.ModTime())
-		f := &File{ID: newID(), Path: rel, Size: st.Size(), Modified: st.ModTime(), FirstSeen: s.now(), Date: date, DateSource: source, Kind: kind(path), Status: StatusPending}
-		if f.Kind == "unknown" || f.Kind == "trash" {
-			f.MetadataRead, f.DateRead = true, true
-		}
-		s.enrollMetadata(f)
-		s.state.Files[f.ID] = f
+		s.observe(path, rel, st, active[rel])
 		return nil
 	})
 	if e != nil {
@@ -161,6 +112,61 @@ func (s *Service) scan() error {
 	s.associateSony()
 	s.identify()
 	return s.save()
+}
+
+// observe records one stability check of an inbox file and updates or creates
+// its record. old is the tracked record for rel, if any.
+func (s *Service) observe(path, rel string, st os.FileInfo, old *File) {
+	obs := s.observations[rel]
+	if obs.Size == st.Size() && obs.Modified.Equal(st.ModTime()) {
+		obs.Count++
+	} else {
+		obs = observation{Size: st.Size(), Modified: st.ModTime(), Count: 1}
+	}
+	s.observations[rel] = obs
+	if old != nil {
+		old.Kind = kind(path)
+		if old.MetadataEdit != nil && (old.MetadataEdit.Status == EditQueued || old.MetadataEdit.Status == EditWriting) {
+			return
+		}
+		if old.Status == StatusMoving || old.Status == StatusQueued {
+			return
+		}
+		if old.Size != st.Size() || !old.Modified.Equal(st.ModTime()) {
+			old.Size = st.Size()
+			old.Modified = st.ModTime()
+			old.MetadataRead = false
+			old.DateRead = false
+			old.MetadataVersion++
+			old.MetadataAttempts = 0
+			old.MetadataNext = time.Time{}
+			old.MetadataErrors = nil
+			s.enrollMetadata(old)
+			old.Status = StatusUnstable
+		}
+		if obs.Count < s.checks && old.Status == StatusPending {
+			old.Status = StatusUnstable
+		}
+		if obs.Count >= s.checks && st.Size() > 0 && (old.Status == StatusUnstable || old.Status == StatusMissing) {
+			old.Status = StatusPending
+		}
+		if old.Kind == "unknown" || old.Kind == "trash" {
+			old.MetadataRead, old.DateRead = true, true
+			old.MetadataErrors = nil
+		}
+		refreshDate(old)
+		return
+	}
+	if obs.Count < s.checks || (st.Size() == 0 && kind(path) != "unknown" && kind(path) != "trash") {
+		return
+	}
+	date, source := automaticDate(rel, st.ModTime())
+	f := &File{ID: newID(), Path: rel, Size: st.Size(), Modified: st.ModTime(), FirstSeen: s.now(), Date: date, DateSource: source, Kind: kind(path), Status: StatusPending}
+	if f.Kind == "unknown" || f.Kind == "trash" {
+		f.MetadataRead, f.DateRead = true, true
+	}
+	s.enrollMetadata(f)
+	s.state.Files[f.ID] = f
 }
 
 func (f *File) needsRecovery() bool {
