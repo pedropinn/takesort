@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"github.com/pinn/takesort/internal/classifier"
 	"net/http"
 	"os"
 	"os/exec"
@@ -301,8 +302,7 @@ func (s *Service) trimPreviews(cache, keep string) {
 
 func (s *Service) generatePreview(ctx context.Context, file File, source, dest string) error {
 	var e error
-	ext := strings.ToLower(filepath.Ext(source))
-	if ext == ".arw" || ext == ".dng" {
+	if classifier.Classify(source) == classifier.PhotoRAW {
 		b, err := exec.CommandContext(ctx, "exiftool", "-b", "-PreviewImage", source).Output()
 		if err == nil && len(b) > 0 {
 			orientation, _ := exec.CommandContext(ctx, "exiftool", "-s3", "-Orientation#", source).Output()

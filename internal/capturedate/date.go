@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/pinn/takesort/internal/classifier"
 	"github.com/pinn/takesort/internal/importerr"
 	"os"
 	"os/exec"
@@ -16,7 +17,15 @@ import (
 
 var filename = regexp.MustCompile(`(?i)^(?:DJI|CAM)_(\d{14})_`)
 
+// Eligible reports whether the capture date is read from metadata: any photo,
+// RAW or video the classifier recognizes.
 func Eligible(path string) bool {
+	return classifier.IsMedia(path)
+}
+
+// Writable reports whether a manual date can be written into the file. It
+// matches the formats write knows how to tag; others keep their metadata.
+func Writable(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".jpg", ".jpeg", ".dng", ".arw", ".mp4", ".mov", ".osv", ".lrf", ".lrv":
 		return true

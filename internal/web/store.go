@@ -262,7 +262,7 @@ func (s *Service) loadState() (bool, error) {
 // pending metadata reads and restores the progress of interrupted imports.
 func (s *Service) resumeState() {
 	for _, f := range s.state.Files {
-		if f.DateSource == dateManual && f.MetadataEdit == nil && capturedate.Eligible(f.Path) && (f.Status == StatusPending || f.Status == StatusError || f.Status == StatusQueued) {
+		if f.DateSource == dateManual && f.MetadataEdit == nil && capturedate.Writable(f.Path) && (f.Status == StatusPending || f.Status == StatusError || f.Status == StatusQueued) {
 			target := f.CaptureTime
 			if target.IsZero() {
 				target = capturedate.Manual(f.Date, f.Modified.In(capturedate.Location()), f.Path)

@@ -188,3 +188,17 @@ func TestDJIModifiedDatePriority(t *testing.T) {
 		t.Fatal(got, source)
 	}
 }
+
+func TestEligibleReadsAllMediaButWritesKnownFormats(t *testing.T) {
+	check := func(fn func(string) bool, label string, want bool, names ...string) {
+		for _, name := range names {
+			if fn(name) != want {
+				t.Errorf("%s(%q) = %v, want %v", label, name, !want, want)
+			}
+		}
+	}
+	check(Eligible, "Eligible", true, "a.jpg", "a.HEIC", "a.cr3", "a.MOV", "a.mts", "a.insv", "a.lrf")
+	check(Eligible, "Eligible", false, "a.wav", "a.log", "a.thm")
+	check(Writable, "Writable", true, "a.JPG", "a.dng", "a.arw", "a.mp4", "a.mov", "a.osv", "a.lrv")
+	check(Writable, "Writable", false, "a.heic", "a.cr3", "a.mts", "a.wav")
+}

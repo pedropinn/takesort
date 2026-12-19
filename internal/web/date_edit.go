@@ -30,7 +30,7 @@ type DateEditAttempt struct {
 }
 
 func (s *Service) enqueueDate(f *File, day string) {
-	if !capturedate.Eligible(f.Path) {
+	if !capturedate.Writable(f.Path) {
 		return
 	}
 	if day == f.Date && (f.MetadataEdit == nil || f.MetadataEdit.Status != EditError) {

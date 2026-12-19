@@ -10,26 +10,31 @@ type FileType int
 
 const (
 	Unknown   FileType = iota
-	Video              // .mp4
+	Video              // .mp4, .mov, .insv, ...
 	Proxy              // .lrf, .lrv
-	PhotoJPEG          // .jpg
-	PhotoRAW           // .dng
+	PhotoJPEG          // .jpg, .heic, .png, ... (any non-RAW photo)
+	PhotoRAW           // .dng, .arw, .cr3, .nef, ...
 	Audio              // .wav
 	Trash              // .thm, .srt
 )
 
 var extMap = map[string]FileType{
-	".mp4":  Video,
-	".osv":  Video,
-	".lrf":  Proxy,
-	".lrv":  Proxy,
-	".jpg":  PhotoJPEG,
-	".jpeg": PhotoJPEG,
-	".dng":  PhotoRAW,
-	".arw":  PhotoRAW,
-	".wav":  Audio,
-	".thm":  Trash,
-	".srt":  Trash,
+	// Video, including 360 cameras and pro/consumer camcorders.
+	".mp4": Video, ".osv": Video, ".mov": Video, ".m4v": Video, ".avi": Video,
+	".mkv": Video, ".mts": Video, ".m2ts": Video, ".mxf": Video, ".3gp": Video,
+	".insv": Video, ".360": Video,
+	// Low-resolution proxies written next to the original.
+	".lrf": Proxy, ".lrv": Proxy,
+	// Processed photos.
+	".jpg": PhotoJPEG, ".jpeg": PhotoJPEG, ".heic": PhotoJPEG, ".heif": PhotoJPEG,
+	".png": PhotoJPEG, ".tif": PhotoJPEG, ".tiff": PhotoJPEG, ".webp": PhotoJPEG,
+	".insp": PhotoJPEG,
+	// Camera RAW.
+	".dng": PhotoRAW, ".arw": PhotoRAW, ".cr2": PhotoRAW, ".cr3": PhotoRAW,
+	".nef": PhotoRAW, ".raf": PhotoRAW, ".orf": PhotoRAW, ".rw2": PhotoRAW,
+	".pef": PhotoRAW, ".srw": PhotoRAW, ".gpr": PhotoRAW,
+	".wav": Audio,
+	".thm": Trash, ".srt": Trash,
 }
 
 // ClassifyInput recognizes contextual camera files in an inbox copy.
@@ -51,4 +56,13 @@ func Classify(filename string) FileType {
 		return ft
 	}
 	return Unknown
+}
+
+// IsMedia reports whether filename is a photo, RAW or video (proxies included).
+func IsMedia(filename string) bool {
+	switch Classify(filename) {
+	case Video, Proxy, PhotoJPEG, PhotoRAW:
+		return true
+	}
+	return false
 }
