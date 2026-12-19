@@ -26,7 +26,7 @@ func TestMetadataRetryAndPersistence(t *testing.T) {
 	if f.MetadataAttempts != 1 || f.MetadataRead {
 		t.Fatal(f)
 	}
-	reopened, e := Open(s.input, s.media, s.data, time.Second, 1)
+	reopened, e := Open(s.input, s.media, s.data, time.Second, 1, Settings{})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -136,7 +136,7 @@ func TestUnavailablePreviewCachedAcrossRestart(t *testing.T) {
 	}
 	request(s)
 	request(s)
-	reopened, err := Open(s.input, s.media, s.data, time.Second, 1)
+	reopened, err := Open(s.input, s.media, s.data, time.Second, 1, Settings{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestLegacyMetadataCycleMigration(t *testing.T) {
 	if err := s.save(); err != nil {
 		t.Fatal(err)
 	}
-	loaded, err := Open(s.input, s.media, s.data, time.Second, 1)
+	loaded, err := Open(s.input, s.media, s.data, time.Second, 1, Settings{})
 	if err != nil {
 		t.Fatal(err)
 	}

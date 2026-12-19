@@ -160,14 +160,9 @@ func newID() string {
 	return hex.EncodeToString(b[:])
 }
 
-// Open starts a review queue with default Settings.
-func Open(input, media, data string, interval time.Duration, checks int) (*Service, error) {
-	return OpenWithSettings(input, media, data, interval, checks, Settings{})
-}
-
-// OpenWithSettings starts a review queue rooted at input, publishing to media
-// and keeping its state in data.
-func OpenWithSettings(input, media, data string, interval time.Duration, checks int, settings Settings) (*Service, error) {
+// Open starts a review queue rooted at input, publishing to media and keeping
+// its state in data. Zero Settings fields select the defaults.
+func Open(input, media, data string, interval time.Duration, checks int, settings Settings) (*Service, error) {
 	s := &Service{previewWake: make(chan struct{}, 1), metadataWake: make(chan struct{}, 1), input: input, media: media, data: data, interval: interval, checks: checks, observations: map[string]observation{}, now: time.Now}
 	for _, p := range []*string{&s.input, &s.media} {
 		absolute, err := filepath.Abs(*p)

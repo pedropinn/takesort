@@ -116,7 +116,7 @@ func (o *Orchestrator) ProcessFile(path string) (result error) {
 	defer func() {
 		result = importerr.Wrap(importerr.UnexpectedError, result)
 		if result != nil {
-			o.deps.Logger.Error("import failure", "file", path, "errors", importerr.Details(result))
+			o.deps.Logger.Error(logmsg.FileProcessFailed, "file", path, "errors", importerr.Details(result))
 		}
 	}()
 	logger := o.deps.Logger.With("file", filepath.Base(path))

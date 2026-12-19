@@ -55,7 +55,7 @@ func TestPreviewGenerationAndMoveCache(t *testing.T) {
 			if original, err := os.ReadFile(filepath.Join(s.input, f.Path)); err != nil || string(original) != "original media content" {
 				t.Fatal("source changed", err)
 			}
-			reopened, err := Open(s.input, s.media, s.data, time.Second, 1)
+			reopened, err := Open(s.input, s.media, s.data, time.Second, 1, Settings{})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -24,13 +24,11 @@ func main() {
 		os.Exit(1)
 	}
 	slog.SetDefault(logger.Setup(cfg.LogLevel))
-	if cfg.StateDir == appdata.State(cfg.WatchDir) {
-		if err := appdata.MigrateLegacy(cfg.WatchDir, "/state"); err != nil {
-			slog.Error("state migration", "error", err)
-			os.Exit(1)
-		}
+	if err := appdata.Prepare(cfg.WatchDir, cfg.MediaDir, cfg.StateDir); err != nil {
+		slog.Error("startup", "error", err)
+		os.Exit(1)
 	}
-	s, e := web.OpenWithSettings(cfg.WatchDir, cfg.MediaDir, cfg.StateDir, cfg.DebounceInterval, cfg.DebounceChecks, web.Settings{PreviewCacheBytes: cfg.PreviewCacheBytes, DoneRetention: cfg.DoneRetention})
+	s, e := web.Open(cfg.WatchDir, cfg.MediaDir, cfg.StateDir, cfg.DebounceInterval, cfg.DebounceChecks, web.Settings{PreviewCacheBytes: cfg.PreviewCacheBytes, DoneRetention: cfg.DoneRetention})
 	if e != nil {
 		slog.Error("queue", "error", e)
 		os.Exit(1)

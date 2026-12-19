@@ -11,7 +11,7 @@ func nestedService(t *testing.T) *Service {
 	t.Helper()
 	root := t.TempDir()
 	media := filepath.Join(root, "media")
-	s, err := Open(filepath.Join(media, "temp"), media, filepath.Join(root, "state"), time.Second, 1)
+	s, err := Open(filepath.Join(media, "temp"), media, filepath.Join(root, "state"), time.Second, 1, Settings{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestNestedInboxRejectsUnsafeDestinations(t *testing.T) {
 func TestDirectoryOverlapRules(t *testing.T) {
 	for _, parts := range [][3]string{{"media", "media", "state"}, {"root", "root/media", "state"}, {"media/temp", "media", "media/state"}, {"media/temp", "media", "media/temp/state"}, {"media/temp", "media", ""}} {
 		root := t.TempDir()
-		if _, err := Open(filepath.Join(root, parts[0]), filepath.Join(root, parts[1]), filepath.Join(root, parts[2]), time.Second, 1); err == nil {
+		if _, err := Open(filepath.Join(root, parts[0]), filepath.Join(root, parts[1]), filepath.Join(root, parts[2]), time.Second, 1, Settings{}); err == nil {
 			t.Fatal("unsafe overlap accepted", parts)
 		}
 	}

@@ -31,7 +31,7 @@ func TestScanForgetsRemovedFolderAndLegacyMissingFiles(t *testing.T) {
 	if p := view(s); p.Revision <= before || len(p.Metadata.Days) != 1 || p.Metadata.Days[0].Total != 1 {
 		t.Fatal(p)
 	}
-	reopened, err := Open(s.input, s.media, s.data, time.Second, 1)
+	reopened, err := Open(s.input, s.media, s.data, time.Second, 1, Settings{})
 	if err != nil {
 		t.Fatal(err)
 	}

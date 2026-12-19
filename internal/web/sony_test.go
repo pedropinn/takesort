@@ -176,7 +176,7 @@ func TestSonyCleanupGuardsAndRestart(t *testing.T) {
 					t.Fatal(err)
 				}
 				var err error
-				s, err = Open(s.input, s.media, s.data, time.Second, 1)
+				s, err = Open(s.input, s.media, s.data, time.Second, 1, Settings{})
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -49,7 +49,7 @@ func TestTransformedImportAndRestart(t *testing.T) {
 	if _, e = os.Stat(path); !os.IsNotExist(e) {
 		t.Fatal("source not removed")
 	}
-	reopened, e := Open(s.input, s.media, s.data, time.Second, 1)
+	reopened, e := Open(s.input, s.media, s.data, time.Second, 1, Settings{})
 	if e != nil || reopened.state.Files[f.ID].Status != "done" {
 		t.Fatal(e)
 	}
@@ -102,7 +102,7 @@ func TestTransformedRecovery(t *testing.T) {
 		t.Fatal(e)
 	}
 	// Simulate a restart after publication and before removal of the original.
-	reopened, e := Open(s.input, s.media, s.data, time.Second, 1)
+	reopened, e := Open(s.input, s.media, s.data, time.Second, 1, Settings{})
 	if e != nil {
 		t.Fatal(e)
 	}

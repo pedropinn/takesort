@@ -438,7 +438,8 @@ func (s *Service) work() error {
 			next = f
 			break
 		}
-		if f.Status == StatusQueued && next == nil {
+		// Deterministic order (by inbox path) instead of map iteration order.
+		if f.Status == StatusQueued && (next == nil || f.Path < next.Path) {
 			next = f
 		}
 	}

@@ -122,7 +122,7 @@ func TestOQ001StartupRebuildsCachedCameras(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
-		loaded, err := Open(s.input, s.media, s.data, time.Second, 1)
+		loaded, err := Open(s.input, s.media, s.data, time.Second, 1, Settings{})
 		if err != nil {
 			t.Fatal(err)
 		}

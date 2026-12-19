@@ -90,7 +90,7 @@ func TestRestartRollsBackOwnedCopies(t *testing.T) {
 			f.Destination = "movie.OSV"
 			f.Attempt = &MoveAttempt{Files: map[string]string{}}
 			dst := filepath.Join(s.media, f.Destination)
-			if e := copyExclusive(src, dst, f); e != nil {
+			if e := copyExclusiveContext(context.Background(), src, dst, f, nil); e != nil {
 				t.Fatal(e)
 			}
 			if e := s.own(f, dst); e != nil {
@@ -101,7 +101,7 @@ func TestRestartRollsBackOwnedCopies(t *testing.T) {
 					t.Fatal(e)
 				}
 			}
-			loaded, e := Open(s.input, s.media, s.data, time.Second, 1)
+			loaded, e := Open(s.input, s.media, s.data, time.Second, 1, Settings{})
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -134,7 +134,7 @@ func TestRollbackPreservesReplacementAndReportsPath(t *testing.T) {
 	f.Destination = "movie.OSV"
 	f.Attempt = &MoveAttempt{Files: map[string]string{}}
 	dst := filepath.Join(s.media, f.Destination)
-	if e := copyExclusive(src, dst, f); e != nil {
+	if e := copyExclusiveContext(context.Background(), src, dst, f, nil); e != nil {
 		t.Fatal(e)
 	}
 	if e := s.own(f, dst); e != nil {

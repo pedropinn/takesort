@@ -23,9 +23,6 @@ func (s *Service) hardlink(src, dst string) error {
 	}
 	return os.Link(src, dst)
 }
-func copyExclusive(src, dst string, modifiedFile *File) (err error) {
-	return copyExclusiveContext(context.Background(), src, dst, modifiedFile, nil)
-}
 func copyExclusiveContext(ctx context.Context, src, dst string, modifiedFile *File, created func() error) (err error) {
 	in, err := os.Open(src)
 	if err != nil {

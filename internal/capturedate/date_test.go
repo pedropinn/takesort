@@ -92,7 +92,7 @@ func TestRealJPEG(t *testing.T) {
 		}
 	}
 	updated := Manual("2024-01-02", stamp, dst)
-	if e = Write(ctx, dst, updated); e != nil {
+	if e = write(ctx, dst, "", updated); e != nil {
 		t.Fatal(e)
 	}
 	resolved, source := Resolve(ctx, dst, time.Now())
@@ -157,7 +157,7 @@ func TestRealDNG(t *testing.T) {
 		t.Fatal(e)
 	}
 	stamp, _ := FromName("CAM_20261119105342_0001_D.dng")
-	if e := Write(context.Background(), path, stamp); e != nil {
+	if e := write(context.Background(), path, "", stamp); e != nil {
 		t.Fatal(e)
 	}
 	got, typ, e := Read(context.Background(), path)

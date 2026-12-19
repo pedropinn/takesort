@@ -153,9 +153,6 @@ func Manual(day string, previous time.Time, path string) time.Time {
 	return time.Date(t.Year(), t.Month(), t.Day(), previous.Hour(), previous.Minute(), previous.Second(), 0, loc)
 }
 
-// Write must only receive a private copy. In-place writing preserves journal identity.
-func Write(ctx context.Context, path string, date time.Time) error { return write(ctx, path, "", date) }
-
 // WriteTo produces an independent edited output without changing the source.
 func WriteTo(ctx context.Context, path, output string, date time.Time) error {
 	return write(ctx, path, output, date)

@@ -8,6 +8,25 @@ import (
 	"path/filepath"
 )
 
+// LegacyStateDir is where state lived before it moved into the inbox.
+const LegacyStateDir = "/state"
+
+// Prepare creates the inbox and media roots and, when state uses the default
+// location inside the inbox, migrates state from LegacyStateDir.
+func Prepare(inbox, media, state string) error {
+	for _, dir := range []string{media, inbox} {
+		if err := os.MkdirAll(dir, 0750); err != nil {
+			return fmt.Errorf("create directory %s: %w", dir, err)
+		}
+	}
+	if state == State(inbox) {
+		if err := MigrateLegacy(inbox, LegacyStateDir); err != nil {
+			return fmt.Errorf("state migration: %w", err)
+		}
+	}
+	return nil
+}
+
 // MigrateLegacy copies recognized state from the old mount on first startup.
 // The old mount is kept intact; a populated new state is never overwritten.
 func MigrateLegacy(inbox, legacy string) error {

@@ -86,19 +86,11 @@ func main() {
 		os.Exit(1)
 	}
 
-	if cfg.StateDir == appdata.State(cfg.WatchDir) {
-		if err := appdata.MigrateLegacy(cfg.WatchDir, "/state"); err != nil {
-			slog.Error("state migration", "error", err)
-			os.Exit(1)
-		}
-	}
-	for _, dir := range []string{cfg.MediaDir, cfg.WatchDir} {
-		if err := os.MkdirAll(dir, 0750); err != nil {
-			slog.Error("create directory", "path", dir, "error", err)
-			os.Exit(1)
-		}
-	}
 	log := logger.Setup(cfg.LogLevel)
+	if err := appdata.Prepare(cfg.WatchDir, cfg.MediaDir, cfg.StateDir); err != nil {
+		log.Error("startup", "error", err)
+		os.Exit(1)
+	}
 
 	log.Info(logmsg.StartupBegin,
 		"version", version,

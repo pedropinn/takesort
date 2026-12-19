@@ -302,7 +302,6 @@ func (s *Service) metadataOne(ctx context.Context) {
 		_ = s.checkMetadata(ctx, id)
 	}
 }
-func (s *Service) refresh() error { return s.refreshMode("all") }
 func (s *Service) refreshMode(mode string) error {
 	s.refreshMu.Lock()
 	defer s.refreshMu.Unlock()
@@ -331,8 +330,6 @@ func (s *Service) refreshMode(mode string) error {
 			continue
 		}
 		if !metadataPending(f) {
-			f.MetadataRead = false
-			f.DateRead = false
 			f.MetadataVersion++
 			f.MetadataAttempts = 0
 			f.MetadataNext = time.Time{}

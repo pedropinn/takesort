@@ -66,9 +66,8 @@ func (q *queue) process() {
 		case <-q.ctx.Done():
 			return
 		case path := <-q.ready:
-			if err := q.o.ProcessFile(path); err != nil {
-				q.o.deps.Logger.Error(logmsg.FileProcessFailed, "path", path, "error", err)
-			}
+			// ProcessFile logs its own failures with structured error details.
+			_ = q.o.ProcessFile(path)
 			if q.done(path) {
 				// Clean up once the queue drains, not after every file.
 				if err := q.o.deps.DirCleaner.CleanEmptyDirs(q.o.deps.WatchDir, q.ignore); err != nil {

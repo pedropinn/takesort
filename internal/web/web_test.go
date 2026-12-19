@@ -19,7 +19,7 @@ import (
 func service(t *testing.T) *Service {
 	t.Helper()
 	root := t.TempDir()
-	s, e := Open(filepath.Join(root, "in"), filepath.Join(root, "out"), filepath.Join(root, "state"), time.Second, 1)
+	s, e := Open(filepath.Join(root, "in"), filepath.Join(root, "out"), filepath.Join(root, "state"), time.Second, 1, Settings{})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -126,7 +126,7 @@ func TestDeadlinePersistsAndImportsDefault(t *testing.T) {
 	if e := s.save(); e != nil {
 		t.Fatal(e)
 	}
-	s2, e := Open(s.input, s.media, s.data, time.Second, 1)
+	s2, e := Open(s.input, s.media, s.data, time.Second, 1, Settings{})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -399,7 +399,7 @@ func TestPublishRejectsPermissionAndConflicts(t *testing.T) {
 	if e := os.WriteFile(dst, []byte("existing"), 0640); e != nil {
 		t.Fatal(e)
 	}
-	if e := copyExclusive(filepath.Join(s.input, f.Path), dst, f); !errors.Is(e, os.ErrExist) {
+	if e := copyExclusiveContext(context.Background(), filepath.Join(s.input, f.Path), dst, f, nil); !errors.Is(e, os.ErrExist) {
 		t.Fatal("overwrote existing destination", e)
 	}
 	b, _ := os.ReadFile(dst)
@@ -415,7 +415,7 @@ func TestRecoverVerifiedTemporary(t *testing.T) {
 	f.Status = "moving"
 	f.Destination = "A.mp4"
 	temp := filepath.Join(s.media, ".takesort-"+f.ID)
-	if e := copyExclusive(src, temp, f); e != nil {
+	if e := copyExclusiveContext(context.Background(), src, temp, f, nil); e != nil {
 		t.Fatal(e)
 	}
 	s.link = func(_, _ string) error { return syscall.EPERM }
@@ -488,7 +488,7 @@ func TestRefreshRebuildsDerivedState(t *testing.T) {
 	if _, e := os.Stat(filepath.Join(cache, "old.jpg")); e != nil {
 		t.Fatal("cache should age out incrementally", e)
 	}
-	reopened, e := Open(s.input, s.media, s.data, time.Second, 1)
+	reopened, e := Open(s.input, s.media, s.data, time.Second, 1, Settings{})
 	if e != nil {
 		t.Fatal(e)
 	}
