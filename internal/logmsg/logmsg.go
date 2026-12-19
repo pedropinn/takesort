@@ -44,9 +44,7 @@ const (
 	FileDateResolved     = "date resolved"
 	FileConflictDetected = "conflict detected, redirecting to conflicts"
 	FileProxyProcessing  = "processing proxy file"
-	FileProxyFailed      = "proxy processing failed"
 	FileMoving           = "moving file"
-	FileMoveFailed       = "file move failed"
 	FileProcessFailed    = "file processing failed"
 )
 
