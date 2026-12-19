@@ -33,7 +33,6 @@ type FileValidator interface {
 // FileMover moves a file to a destination directory.
 type FileMover interface {
 	MoveFile(src, destDir string) error
-	BuildDestPath(mediaDir string, modTime time.Time, fileType classifier.FileType) string
 }
 
 // ProxyProcessor renames and moves a proxy file.
@@ -72,11 +71,6 @@ type DirCleaner interface {
 	CleanEmptyDirs(rootDir string, ignoreDirs []string) error
 }
 
-// DateExtractor extracts a date from a filename.
-type DateExtractor interface {
-	ExtractDate(filename string) (time.Time, bool)
-}
-
 // Deps holds all injected dependencies for the Orchestrator.
 type Deps struct {
 	Classifier       FileClassifier
@@ -89,7 +83,6 @@ type Deps struct {
 	ErrorSink        ErrorSink
 	Watcher          EventSource
 	DirCleaner       DirCleaner
-	DateExtractor    DateExtractor
 	Logger           *slog.Logger
 	StateDir         string
 	MediaDir         string
@@ -158,27 +151,13 @@ func (o *Orchestrator) ProcessFile(path string) (result error) {
 		return o.deps.Trash.DeleteTrash(path)
 	}
 
-	// 5. Resolve date: try filename extraction first, fall back to ModTime
-	var fileDate time.Time
-	var dateSource string
-	if o.deps.DateExtractor != nil {
-		if extracted, ok := o.deps.DateExtractor.ExtractDate(filepath.Base(path)); ok {
-			fileDate = extracted
-			dateSource = "filename"
-		}
+	// 5. Resolve date from metadata, filename or ModTime (see capturedate.Resolved).
+	info, err := os.Stat(path)
+	if err != nil {
+		logger.Error(logmsg.FileStatFailed, "error", err)
+		return o.deps.ErrorSink.MoveToErrors(path, o.deps.ErrorsDir)
 	}
-	if fileDate.IsZero() {
-		info, err := os.Lstat(path)
-		if err != nil {
-			logger.Error(logmsg.FileStatFailed, "error", err)
-			return o.deps.ErrorSink.MoveToErrors(path, o.deps.ErrorsDir)
-		}
-		fileDate = info.ModTime()
-		dateSource = "modtime"
-	}
-	if info, e := os.Stat(path); e == nil {
-		fileDate, dateSource = capturedate.Resolve(context.Background(), path, info.ModTime())
-	}
+	fileDate, dateSource := capturedate.Resolve(context.Background(), path, info.ModTime())
 	logger.Info(logmsg.FileDateResolved, "date", fileDate.Format("2006-01-02"), "source", dateSource)
 
 	// 6. Build dest path
@@ -189,7 +168,7 @@ func (o *Orchestrator) ProcessFile(path string) (result error) {
 	}
 	profile := layout.Profile{}
 	profile.Include(ft)
-	profile, _, err := catalog.Preview(group, profile, nil)
+	profile, _, err = catalog.Preview(group, profile, nil)
 	if err != nil {
 		return err
 	}

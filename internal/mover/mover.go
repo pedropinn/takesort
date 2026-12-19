@@ -7,20 +7,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"time"
 
-	"github.com/pinn/takesort/internal/classifier"
-	"github.com/pinn/takesort/internal/layout"
 	"github.com/pinn/takesort/internal/safepath"
 )
-
-// BuildDestPath returns the initial adaptive destination for one media type.
-// Callers importing into an existing group must also consult its layout catalog.
-func BuildDestPath(mediaDir string, date time.Time, kind classifier.FileType) string {
-	profile := layout.Profile{}
-	profile.Include(kind)
-	return filepath.Join(mediaDir, date.Format("2006"), date.Format("2006-01-02"), profile.Folder(kind))
-}
 
 // MoveFile publishes without replacing an existing destination.
 func MoveFile(src string, destDir string) error {

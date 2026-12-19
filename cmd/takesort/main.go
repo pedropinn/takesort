@@ -7,14 +7,12 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
-	"time"
 
 	"github.com/pinn/takesort/internal/appdata"
 	"github.com/pinn/takesort/internal/classifier"
 	"github.com/pinn/takesort/internal/cleanup"
 	"github.com/pinn/takesort/internal/config"
 	"github.com/pinn/takesort/internal/conflict"
-	"github.com/pinn/takesort/internal/dateextract"
 	"github.com/pinn/takesort/internal/errsink"
 	"github.com/pinn/takesort/internal/logger"
 	"github.com/pinn/takesort/internal/logmsg"
@@ -45,10 +43,6 @@ type moverAdapter struct{}
 
 func (moverAdapter) MoveFile(src, destDir string) error {
 	return mover.MoveFile(src, destDir)
-}
-
-func (moverAdapter) BuildDestPath(mediaDir string, modTime time.Time, ft classifier.FileType) string {
-	return mover.BuildDestPath(mediaDir, modTime, ft)
 }
 
 type proxyAdapter struct{}
@@ -89,12 +83,6 @@ type dirCleanerAdapter struct{}
 
 func (dirCleanerAdapter) CleanEmptyDirs(rootDir string, ignoreDirs []string) error {
 	return cleanup.CleanEmptyDirs(rootDir, ignoreDirs)
-}
-
-type dateExtractAdapter struct{}
-
-func (dateExtractAdapter) ExtractDate(filename string) (time.Time, bool) {
-	return dateextract.ExtractDate(filename)
 }
 
 func main() {
@@ -147,7 +135,6 @@ func main() {
 		ErrorSink:        errsinkAdapter{},
 		Watcher:          w,
 		DirCleaner:       dirCleanerAdapter{},
-		DateExtractor:    dateExtractAdapter{},
 		Logger:           log,
 		StateDir:         cfg.StateDir,
 		MediaDir:         cfg.MediaDir,

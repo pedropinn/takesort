@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/pinn/takesort/internal/dateextract"
 )
 
 const (
@@ -21,7 +19,7 @@ func automaticDate(path string, modified time.Time) (string, string) {
 	if capturedate.IsDJI(path, capturedate.Metadata{}) {
 		return modified.In(capturedate.Location()).Format("2006-01-02"), dateModtime
 	}
-	if day, ok := dateextract.ExtractDate(filepath.Base(path)); ok {
+	if day, ok := capturedate.FromName(path); ok {
 		return day.Format("2006-01-02"), dateFilename
 	}
 	return modified.Format("2006-01-02"), dateModtime
@@ -45,7 +43,7 @@ func refreshDate(f *File) {
 		if !strings.HasPrefix(strings.ToUpper(filepath.Base(f.Path)), "CAM_") {
 			return
 		}
-		if _, ok := dateextract.ExtractDate(filepath.Base(f.Path)); !ok {
+		if _, ok := capturedate.FromName(f.Path); !ok {
 			return
 		}
 	}

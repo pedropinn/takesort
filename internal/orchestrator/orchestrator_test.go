@@ -11,7 +11,6 @@ import (
 	"github.com/pinn/takesort/internal/classifier"
 	"github.com/pinn/takesort/internal/cleanup"
 	"github.com/pinn/takesort/internal/conflict"
-	"github.com/pinn/takesort/internal/dateextract"
 	"github.com/pinn/takesort/internal/errsink"
 	"github.com/pinn/takesort/internal/mover"
 	"github.com/pinn/takesort/internal/orchestrator"
@@ -39,10 +38,6 @@ type moverAdapter struct{}
 
 func (moverAdapter) MoveFile(src, destDir string) error {
 	return mover.MoveFile(src, destDir)
-}
-
-func (moverAdapter) BuildDestPath(mediaDir string, modTime time.Time, ft classifier.FileType) string {
-	return mover.BuildDestPath(mediaDir, modTime, ft)
 }
 
 type proxyAdapter struct{}
@@ -85,12 +80,6 @@ func (dirCleanerAdapter) CleanEmptyDirs(rootDir string, ignoreDirs []string) err
 	return cleanup.CleanEmptyDirs(rootDir, ignoreDirs)
 }
 
-type dateExtractAdapter struct{}
-
-func (dateExtractAdapter) ExtractDate(filename string) (time.Time, bool) {
-	return dateextract.ExtractDate(filename)
-}
-
 // fakeEvents implements orchestrator.EventSource with a channel.
 type fakeEvents struct {
 	ch chan string
@@ -113,7 +102,6 @@ func newTestOrchestrator(mediaDir, watchDir, conflictDir, errorsDir string) *orc
 		ErrorSink:        errsinkAdapter{},
 		Watcher:          &fakeEvents{ch: make(chan string)},
 		DirCleaner:       dirCleanerAdapter{},
-		DateExtractor:    dateExtractAdapter{},
 		Logger:           logger,
 		MediaDir:         mediaDir,
 		WatchDir:         watchDir,

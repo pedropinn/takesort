@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pinn/takesort/internal/classifier"
-	"github.com/pinn/takesort/internal/mover"
 	"github.com/pinn/takesort/internal/orchestrator"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -43,7 +41,6 @@ func newIntegrationOrchestrator(watchDir, mediaDir, conflictDir, errorsDir strin
 		ErrorSink:        errsinkAdapter{},
 		Watcher:          fe,
 		DirCleaner:       dirCleanerAdapter{},
-		DateExtractor:    dateExtractAdapter{},
 		Logger:           logger,
 		MediaDir:         mediaDir,
 		WatchDir:         watchDir,
@@ -297,7 +294,6 @@ func TestIntegration_MoveFailurePreservesOriginal(t *testing.T) {
 		ErrorSink:        errsinkAdapter{},
 		Watcher:          fe,
 		DirCleaner:       dirCleanerAdapter{},
-		DateExtractor:    dateExtractAdapter{},
 		Logger:           logger,
 		MediaDir:         mediaDir,
 		WatchDir:         watchDir,
@@ -354,15 +350,11 @@ func TestIntegration_CrossDeviceMoveFallback(t *testing.T) {
 	assert.Equal(t, content, data)
 }
 
-// failingMoverAdapter always fails on MoveFile but delegates BuildDestPath.
+// failingMoverAdapter always fails on MoveFile.
 type failingMoverAdapter struct{}
 
 func (failingMoverAdapter) MoveFile(_, _ string) error {
 	return os.ErrPermission
-}
-
-func (failingMoverAdapter) BuildDestPath(mediaDir string, modTime time.Time, ft classifier.FileType) string {
-	return mover.BuildDestPath(mediaDir, modTime, ft)
 }
 
 // Recursive SD card ingestion integration tests
