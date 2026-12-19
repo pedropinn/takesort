@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/pinn/takesort/internal/fsutil"
 	"github.com/pinn/takesort/internal/importerr"
 	"io"
 	"os"
@@ -87,7 +88,7 @@ func (s *Service) publish(src, dst string, f *File) error {
 	if !unsupportedLink(err) {
 		return importerr.Wrap(importerr.PublishLink, err)
 	}
-	rename := renameNoReplace
+	rename := fsutil.RenameNoReplace
 	if s.renameNoReplace != nil {
 		rename = s.renameNoReplace
 	}
@@ -135,7 +136,7 @@ func (s *Service) publish(src, dst string, f *File) error {
 	if err = s.own(f, dst); err != nil {
 		return importerr.Wrap(importerr.IdentityRecord, err)
 	}
-	if err = syncDir(filepath.Dir(dst)); err != nil {
+	if err = fsutil.SyncDir(filepath.Dir(dst)); err != nil {
 		return importerr.Wrap(importerr.DirectorySync, err)
 	}
 	if err = os.Remove(temp); err != nil && !os.IsNotExist(err) {

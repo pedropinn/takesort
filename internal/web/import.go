@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/pinn/takesort/internal/fsutil"
 	"github.com/pinn/takesort/internal/importerr"
 	"io"
 	"log/slog"
@@ -162,14 +163,6 @@ func digestContext(ctx context.Context, path string) (string, error) {
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
-func syncDir(path string) error {
-	d, e := os.Open(path)
-	if e != nil {
-		return importerr.Wrap(importerr.SourceOpen, e)
-	}
-	defer func() { _ = d.Close() }()
-	return d.Sync()
-}
 
 // execute persists intent before creating a destination. Recovery only removes a
 // source after both source and destination match the journaled content digest.
@@ -287,7 +280,7 @@ func (s *Service) execute(f *File) (result error) {
 		st, statErr := os.Lstat(dst)
 		sum, sumErr := s.fileDigest(s.contextFor(f), dst)
 		rel, _ := filepath.Rel(s.media, dst)
-		if statErr != nil || sumErr != nil || sum != f.OutputDigest || f.Attempt.Files[rel] != fileIdentity(st) {
+		if statErr != nil || sumErr != nil || sum != f.OutputDigest || f.Attempt.Files[rel] != fsutil.Identity(st) {
 			return importerr.New(importerr.Interrupted, "importação interrompida; tentativa cancelada")
 		}
 	}
@@ -320,7 +313,7 @@ func (s *Service) execute(f *File) (result error) {
 		if e = s.publish(src, dst, f); e != nil {
 			return importerr.Wrap(importerr.InvalidPath, e)
 		}
-		if e = syncDir(filepath.Dir(dst)); e != nil {
+		if e = fsutil.SyncDir(filepath.Dir(dst)); e != nil {
 			return importerr.Wrap(importerr.DirectorySync, e)
 		}
 
@@ -371,7 +364,7 @@ func (s *Service) execute(f *File) (result error) {
 	if e = os.Remove(src); e != nil {
 		return importerr.Wrap(importerr.SourceRemove, e)
 	}
-	if e = syncDir(filepath.Dir(src)); e != nil {
+	if e = fsutil.SyncDir(filepath.Dir(src)); e != nil {
 		return importerr.Wrap(importerr.DirectorySync, e)
 	}
 	f.Status = "done"

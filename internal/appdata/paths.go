@@ -3,9 +3,9 @@ package appdata
 
 import (
 	"fmt"
+	"github.com/pinn/takesort/internal/fsutil"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 func Root(inbox string) string     { return filepath.Join(inbox, "app") }
@@ -17,8 +17,7 @@ func Contains(path, root string) bool {
 	if pathErr != nil || rootErr != nil {
 		return false
 	}
-	rel, err := filepath.Rel(absoluteRoot, absolutePath)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return fsutil.Within(absolutePath, absoluteRoot)
 }
 
 // Validate permits the reserved nested state directory and legacy external state.

@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"github.com/pinn/takesort/internal/appdata"
+	"github.com/pinn/takesort/internal/fsutil"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -39,7 +40,7 @@ func ScanExisting(dir string, ignoreDirs []string, logger *slog.Logger) ([]strin
 			}
 
 			// Ignored directories: skip without deleting
-			if isInsideIgnored(path, ignoreDirs) {
+			if fsutil.WithinAny(path, ignoreDirs) {
 				return filepath.SkipDir
 			}
 
@@ -52,7 +53,7 @@ func ScanExisting(dir string, ignoreDirs []string, logger *slog.Logger) ([]strin
 		}
 
 		// Skip files inside ignored directories
-		if isInsideIgnored(path, ignoreDirs) {
+		if fsutil.WithinAny(path, ignoreDirs) {
 			return nil
 		}
 
@@ -61,13 +62,4 @@ func ScanExisting(dir string, ignoreDirs []string, logger *slog.Logger) ([]strin
 	})
 
 	return files, err
-}
-
-func isInsideIgnored(path string, ignoreDirs []string) bool {
-	for _, dir := range ignoreDirs {
-		if strings.HasPrefix(path, dir+string(filepath.Separator)) || path == dir {
-			return true
-		}
-	}
-	return false
 }

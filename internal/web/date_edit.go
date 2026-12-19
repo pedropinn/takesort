@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"github.com/pinn/takesort/internal/capturedate"
+	"github.com/pinn/takesort/internal/fsutil"
 	"github.com/pinn/takesort/internal/importerr"
 	"github.com/pinn/takesort/internal/layout"
 	"os"
@@ -144,12 +145,12 @@ func (s *Service) performDateEdit(ctx context.Context, f File, a *DateEditAttemp
 	if err != nil {
 		return nil, err
 	}
-	if a.Ready && fileIdentity(info) == a.OutputIdentity {
+	if a.Ready && fsutil.Identity(info) == a.OutputIdentity {
 		sum, err := digest(src)
 		if err != nil || sum != a.OutputDigest {
 			return nil, importerr.New(importerr.DateEditRecovery, "resultado da edição diverge")
 		}
-		return info, syncDir(filepath.Dir(src))
+		return info, fsutil.SyncDir(filepath.Dir(src))
 	}
 	if !a.Ready {
 		if info.Size() != f.Size || !info.ModTime().Equal(f.Modified) {
@@ -158,7 +159,7 @@ func (s *Service) performDateEdit(ctx context.Context, f File, a *DateEditAttemp
 		if _, err = os.Lstat(temp); !os.IsNotExist(err) {
 			return nil, importerr.New(importerr.DateEditRecovery, "temporário preservado para revisão: "+temp)
 		}
-		a.SourceIdentity = fileIdentity(info)
+		a.SourceIdentity = fsutil.Identity(info)
 		a.SourceDigest, err = digest(src)
 		if err != nil {
 			return nil, err
@@ -189,7 +190,7 @@ func (s *Service) performDateEdit(ctx context.Context, f File, a *DateEditAttemp
 		if err != nil {
 			return nil, err
 		}
-		a.OutputIdentity = fileIdentity(output)
+		a.OutputIdentity = fsutil.Identity(output)
 		a.OutputDigest, err = digest(temp)
 		if err != nil {
 			return nil, err
@@ -210,7 +211,7 @@ func (s *Service) performDateEdit(ctx context.Context, f File, a *DateEditAttemp
 		return nil, err
 	}
 	sum, err := digest(src)
-	if err != nil || fileIdentity(original) != a.SourceIdentity || sum != a.SourceDigest {
+	if err != nil || fsutil.Identity(original) != a.SourceIdentity || sum != a.SourceDigest {
 		return nil, importerr.New(importerr.DateEditChanged, "origem mudou; resultado temporário preservado: "+temp)
 	}
 	output, err := os.Stat(temp)
@@ -218,7 +219,7 @@ func (s *Service) performDateEdit(ctx context.Context, f File, a *DateEditAttemp
 		return nil, err
 	}
 	sum, err = digest(temp)
-	if err != nil || fileIdentity(output) != a.OutputIdentity || sum != a.OutputDigest {
+	if err != nil || fsutil.Identity(output) != a.OutputIdentity || sum != a.OutputDigest {
 		return nil, importerr.New(importerr.DateEditRecovery, "temporário divergente")
 	}
 	if ctx.Err() != nil {
@@ -230,7 +231,7 @@ func (s *Service) performDateEdit(ctx context.Context, f File, a *DateEditAttemp
 	if err = os.Rename(temp, src); err != nil {
 		return nil, err
 	}
-	if err = syncDir(filepath.Dir(src)); err != nil {
+	if err = fsutil.SyncDir(filepath.Dir(src)); err != nil {
 		return nil, err
 	}
 	return os.Stat(src)

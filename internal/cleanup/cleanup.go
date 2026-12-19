@@ -2,9 +2,9 @@ package cleanup
 
 import (
 	"github.com/pinn/takesort/internal/appdata"
+	"github.com/pinn/takesort/internal/fsutil"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 // CleanEmptyDirs walks rootDir bottom-up and removes any empty subdirectories,
@@ -25,7 +25,7 @@ func CleanEmptyDirs(rootDir string, ignoreDirs []string) error {
 		if path == rootDir {
 			return nil
 		}
-		if isInsideIgnored(path, ignoreDirs) {
+		if fsutil.WithinAny(path, ignoreDirs) {
 			return filepath.SkipDir
 		}
 		dirs = append(dirs, path)
@@ -42,13 +42,4 @@ func CleanEmptyDirs(rootDir string, ignoreDirs []string) error {
 	}
 
 	return nil
-}
-
-func isInsideIgnored(path string, ignoreDirs []string) bool {
-	for _, dir := range ignoreDirs {
-		if strings.HasPrefix(path, dir+string(filepath.Separator)) || path == dir {
-			return true
-		}
-	}
-	return false
 }

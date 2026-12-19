@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"github.com/pinn/takesort/internal/appdata"
 	"github.com/pinn/takesort/internal/capturedate"
+	"github.com/pinn/takesort/internal/fsutil"
 	"github.com/pinn/takesort/internal/importerr"
 	"github.com/pinn/takesort/internal/layout"
 	"log/slog"
@@ -287,10 +288,6 @@ func OpenWithSettings(input, media, data string, interval time.Duration, checks 
 	}
 	return s, nil
 }
-func inside(path, root string) bool {
-	r, e := filepath.Rel(root, path)
-	return e == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator))
-}
 
 // safePath rejects symlinks in every existing component, including parents.
 func safePath(root, relative string) (string, error) {
@@ -298,7 +295,7 @@ func safePath(root, relative string) (string, error) {
 		return "", errors.New("caminho absoluto não permitido")
 	}
 	p := filepath.Join(root, relative)
-	if !inside(p, root) {
+	if !fsutil.Within(p, root) {
 		return "", errors.New("caminho fora da raiz")
 	}
 	r, _ := filepath.Rel(root, p)

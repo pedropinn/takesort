@@ -2,6 +2,7 @@ package appdata
 
 import (
 	"fmt"
+	"github.com/pinn/takesort/internal/fsutil"
 	"io"
 	"os"
 	"path/filepath"
@@ -52,14 +53,14 @@ func MigrateLegacy(inbox, legacy string) error {
 			return err
 		}
 	}
-	if err = syncDir(temp); err != nil {
+	if err = fsutil.SyncDir(temp); err != nil {
 		return err
 	}
 	// Rename can replace only a still-empty directory, preserving concurrent state.
 	if err = os.Rename(temp, target); err != nil {
 		return err
 	}
-	return syncDir(Root(inbox))
+	return fsutil.SyncDir(Root(inbox))
 }
 func copyState(src, dst string) (result error) {
 	in, err := os.Open(src)
@@ -91,12 +92,4 @@ func copyState(src, dst string) (result error) {
 		return fmt.Errorf("legacy state changed during migration")
 	}
 	return out.Sync()
-}
-func syncDir(path string) error {
-	dir, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = dir.Close() }()
-	return dir.Sync()
 }

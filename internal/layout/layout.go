@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"io"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -17,6 +17,7 @@ import (
 
 	"github.com/pinn/takesort/internal/appdata"
 	"github.com/pinn/takesort/internal/classifier"
+	"github.com/pinn/takesort/internal/fsutil"
 	"github.com/pinn/takesort/internal/importerr"
 )
 
@@ -101,6 +102,15 @@ type Store struct {
 	// fingerprint, so repeated calls skip re-reading and re-parsing it.
 	cache       *state
 	fingerprint string
+}
+
+// identity names a file across renames: device and inode where available,
+// otherwise size and mtime.
+func identity(info os.FileInfo) string {
+	if id := fsutil.Identity(info); id != "" {
+		return id
+	}
+	return fmt.Sprintf("%d:%d", info.Size(), info.ModTime().UnixNano())
 }
 
 // clone returns a deep copy; callers mutate the state they load.
@@ -246,16 +256,6 @@ func (s *Store) save(st state) error {
 	}
 	return importerr.Wrap(importerr.LayoutCatalog, e)
 }
-func Hash(path string) (string, error) {
-	f, e := os.Open(path)
-	if e != nil {
-		return "", e
-	}
-	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	_, e = io.Copy(h, f)
-	return hex.EncodeToString(h.Sum(nil)), e
-}
 func (s *Store) seed(st *state, entries []Entry) {
 	for _, v := range entries {
 		if _, ok := st.Entries[v.ID]; !ok && v.Digest != "" {
@@ -339,7 +339,7 @@ func (s *Store) resume(st *state) error {
 			if statErr != nil || (m.Identity != "" && identity(info) != m.Identity) {
 				return importerr.New(importerr.LayoutChanged, "identidade do arquivo registrado mudou: "+m.Source)
 			}
-			hash, e := Hash(src)
+			hash, e := fsutil.HashFile(src)
 			if e != nil || hash != m.Digest {
 				return importerr.New(importerr.LayoutChanged, "arquivo registrado mudou: "+m.Source)
 			}
@@ -360,19 +360,19 @@ func (s *Store) resume(st *state) error {
 					return e
 				}
 				if e = os.Link(src, dst); e != nil {
-					if e = renameExclusive(src, dst); e != nil {
+					if e = fsutil.RenameNoReplace(src, dst); e != nil {
 						return importerr.Wrap(importerr.LayoutMove, e)
 					}
 				}
 			}
-			if e = syncDirectory(filepath.Dir(dst)); e != nil {
+			if e = fsutil.SyncDir(filepath.Dir(dst)); e != nil {
 				return importerr.Wrap(importerr.LayoutMove, e)
 			}
 			info, err := os.Stat(dst)
 			if err != nil || (m.Identity != "" && identity(info) != m.Identity) {
 				return importerr.New(importerr.LayoutChanged, "identidade do destino reorganizado mudou")
 			}
-			sum, err := Hash(dst)
+			sum, err := fsutil.HashFile(dst)
 			if err != nil {
 				return importerr.Wrap(importerr.LayoutChanged, err)
 			}
@@ -385,14 +385,14 @@ func (s *Store) resume(st *state) error {
 		} else if !os.IsNotExist(se) {
 			return importerr.Wrap(importerr.LayoutMove, se)
 		}
-		if e = syncDirectory(filepath.Dir(src)); e != nil {
+		if e = fsutil.SyncDir(filepath.Dir(src)); e != nil {
 			return importerr.Wrap(importerr.LayoutMove, e)
 		}
 		info, statErr := os.Stat(dst)
 		if statErr != nil || (m.Identity != "" && identity(info) != m.Identity) {
 			return importerr.New(importerr.LayoutChanged, "identidade do destino reorganizado mudou")
 		}
-		hash, e := Hash(dst)
+		hash, e := fsutil.HashFile(dst)
 		if e != nil || hash != m.Digest {
 			return importerr.New(importerr.LayoutChanged, "destino reorganizado divergente: "+m.Destination)
 		}
@@ -440,7 +440,7 @@ func (s *Store) Apply(group string, p Profile, seeds []Entry) error {
 			return importerr.New(importerr.LayoutChanged, "identidade do arquivo registrado mudou")
 		}
 		moves[i].Identity = identity(info)
-		h, e := Hash(src)
+		h, e := fsutil.HashFile(src)
 		if e != nil || h != m.Digest {
 			return importerr.New(importerr.LayoutChanged, "arquivo registrado mudou: "+m.Source)
 		}
@@ -488,7 +488,7 @@ func (s *Store) register(e Entry, verified bool) error {
 	}
 	h := e.Digest
 	if !verified || h == "" {
-		h, err = Hash(p)
+		h, err = fsutil.HashFile(p)
 	}
 	if err != nil {
 		return importerr.Wrap(importerr.LayoutChanged, err)
@@ -557,10 +557,6 @@ func legacyDay(dir string) bool {
 	}
 	date, err := time.Parse("2006-01-02", day[:10])
 	return err == nil && filepath.Base(filepath.Dir(dir)) == date.Format("2006")
-}
-func within(path, root string) bool {
-	r, e := filepath.Rel(root, path)
-	return e == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator))
 }
 
 // Warnings reports unowned content without using it to infer a profile or moving it.
@@ -636,15 +632,6 @@ func (s *Store) Entries() ([]Entry, error) {
 	return out, nil
 }
 
-func syncDirectory(path string) error {
-	d, e := os.Open(path)
-	if e != nil {
-		return e
-	}
-	defer func() { _ = d.Close() }()
-	return d.Sync()
-}
-
 func (s *Store) Validate(path string) error { _, e := s.path(path); return e }
 
 // BeginImport records the original kind and verified source before the daemon
@@ -663,7 +650,7 @@ func (s *Store) BeginImport(src string, e *Entry) error {
 		return err
 	}
 	rel, err := filepath.Rel(s.inbox, src)
-	if err != nil || !within(src, s.inbox) {
+	if err != nil || !fsutil.Within(src, s.inbox) {
 		return importerr.New(importerr.InvalidPath, "origem fora da entrada")
 	}
 	if err = checkComponents(s.inbox, rel); err != nil {
@@ -676,7 +663,7 @@ func (s *Store) BeginImport(src string, e *Entry) error {
 	if !info.Mode().IsRegular() {
 		return importerr.New(importerr.InvalidPath, "origem não é um arquivo regular")
 	}
-	sum, err := Hash(src)
+	sum, err := fsutil.HashFile(src)
 	if err != nil {
 		return importerr.Wrap(importerr.HashRead, err)
 	}
@@ -705,7 +692,7 @@ func (s *Store) recoverIncoming(st *state) error {
 	if in == nil {
 		return nil
 	}
-	if filepath.IsAbs(in.Source) || !within(filepath.Join(s.inbox, in.Source), s.inbox) {
+	if filepath.IsAbs(in.Source) || !fsutil.Within(filepath.Join(s.inbox, in.Source), s.inbox) {
 		return importerr.New(importerr.InvalidPath, "origem inválida no catálogo")
 	}
 	src := filepath.Join(s.inbox, in.Source)
@@ -719,19 +706,19 @@ func (s *Store) recoverIncoming(st *state) error {
 		if err = checkComponents(s.inbox, in.Source); err != nil {
 			return err
 		}
-		sum, err := Hash(src)
+		sum, err := fsutil.HashFile(src)
 		if err != nil || sum != in.SourceDigest || identity(source) != in.SourceIdentity {
 			return importerr.New(importerr.LayoutChanged, "origem da importação interrompida mudou: "+in.Source)
 		}
 		if dstErr == nil && os.SameFile(source, target) {
 			// A crash after linking left two names for the same verified original.
-			if err = syncDirectory(filepath.Dir(dst)); err != nil {
+			if err = fsutil.SyncDir(filepath.Dir(dst)); err != nil {
 				return importerr.Wrap(importerr.DirectorySync, err)
 			}
 			if err = os.Remove(src); err != nil {
 				return importerr.Wrap(importerr.SourceRemove, err)
 			}
-			if err = syncDirectory(filepath.Dir(src)); err != nil {
+			if err = fsutil.SyncDir(filepath.Dir(src)); err != nil {
 				return importerr.Wrap(importerr.DirectorySync, err)
 			}
 			entry := in.Entry
@@ -756,7 +743,7 @@ func (s *Store) recoverIncoming(st *state) error {
 	if !target.Mode().IsRegular() {
 		return importerr.New(importerr.LayoutChanged, "destino da importação interrompida inválido")
 	}
-	sum, err := Hash(dst)
+	sum, err := fsutil.HashFile(dst)
 	if err != nil || sum != in.SourceDigest {
 		return importerr.New(importerr.LayoutChanged, "destino da importação interrompida diverge; preservado para revisão: "+in.Entry.Path)
 	}
