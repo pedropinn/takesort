@@ -42,20 +42,19 @@ func MoveFileNamed(src, destDir, name string) error {
 	return copyAndDelete(src, dst)
 }
 
-// copyAndDelete copies src to dst preserving permissions, then removes src.
+// copyAndDelete copies src to dst, verifies the copy and only then removes src.
+// The source digest is computed while copying, so the data is read once from
+// the source and once from the destination.
 func copyAndDelete(src, dst string) error {
-	original, err := fileHash(src)
+	before, err := os.Stat(src)
 	if err != nil {
 		return err
 	}
-	info, err := os.Stat(src)
+	original, err := copyFile(src, dst)
 	if err != nil {
 		return err
 	}
-	if err := copyFile(src, dst); err != nil {
-		return err
-	}
-	after, err := fileHash(src)
+	after, err := os.Stat(src)
 	if err != nil {
 		return err
 	}
@@ -63,10 +62,11 @@ func copyAndDelete(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	if !bytes.Equal(original, after) || !bytes.Equal(original, copied) {
+	unchanged := after.Size() == before.Size() && after.ModTime().Equal(before.ModTime())
+	if !unchanged || !bytes.Equal(original, copied) {
 		return fmt.Errorf("copy verification failed; source preserved")
 	}
-	if err = os.Chtimes(dst, info.ModTime(), info.ModTime()); err != nil {
+	if err = os.Chtimes(dst, before.ModTime(), before.ModTime()); err != nil {
 		return err
 	}
 	if err = syncDirectory(filepath.Dir(dst)); err != nil {
@@ -78,35 +78,36 @@ func copyAndDelete(src, dst string) error {
 	return syncDirectory(filepath.Dir(src))
 }
 
-// copyFile copies the content of src to dst with restrictive permissions.
-func copyFile(src, dst string) error {
+// copyFile copies src to a new dst with restrictive permissions and returns
+// the SHA-256 of the bytes read from src.
+func copyFile(src, dst string) ([]byte, error) {
 	if safepath.IsSymlink(src) {
-		return fmt.Errorf("refusing to copy symlink: %s", src)
+		return nil, fmt.Errorf("refusing to copy symlink: %s", src)
 	}
 
 	srcFile, err := os.Open(src)
 	if err != nil {
-		return fmt.Errorf("open source: %w", err)
+		return nil, fmt.Errorf("open source: %w", err)
 	}
 	defer func() { _ = srcFile.Close() }()
 
 	dstFile, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o640)
 	if err != nil {
-		return fmt.Errorf("create dest: %w", err)
+		return nil, fmt.Errorf("create dest: %w", err)
 	}
 	defer func() { _ = dstFile.Close() }()
 
-	if _, err := io.Copy(dstFile, srcFile); err != nil {
-		return fmt.Errorf("copy content: %w", err)
+	h := sha256.New()
+	if _, err := io.Copy(dstFile, io.TeeReader(srcFile, h)); err != nil {
+		return nil, fmt.Errorf("copy content: %w", err)
 	}
-
 	if err := dstFile.Sync(); err != nil {
-		return err
+		return nil, err
 	}
 	if err := dstFile.Close(); err != nil {
-		return fmt.Errorf("close dest: %w", err)
+		return nil, fmt.Errorf("close dest: %w", err)
 	}
-	return nil
+	return h.Sum(nil), nil
 }
 
 func fileHash(path string) ([]byte, error) {
