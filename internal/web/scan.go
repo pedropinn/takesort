@@ -13,6 +13,7 @@ import (
 
 	"github.com/pinn/takesort/internal/appdata"
 	"github.com/pinn/takesort/internal/classifier"
+	"github.com/pinn/takesort/internal/importerr"
 )
 
 func kind(path string) string {
@@ -37,6 +38,9 @@ func (s *Service) scan() error {
 			return err
 		}
 		if path == s.input {
+			if !d.IsDir() {
+				return fmt.Errorf("entrada não é um diretório: %s", path)
+			}
 			return nil
 		}
 		if appdata.Contains(path, appdata.Root(s.input)) {
@@ -122,10 +126,24 @@ func (s *Service) scan() error {
 	if e != nil {
 		return e
 	}
-	for _, f := range s.state.Files {
-		if !found[f.Path] && f.Status != "done" && f.Status != "moving" {
-			f.Status = "missing"
+	// Only a complete walk can establish that a source was removed.
+	for path := range s.observations {
+		if !found[path] {
+			delete(s.observations, path)
 		}
+	}
+	for id, f := range s.state.Files {
+		if found[f.Path] || f.Status == "done" || f.Status == "queued" || f.Status == "moving" {
+			continue
+		}
+		if edit := f.MetadataEdit; edit != nil && (edit.Status == "queued" || edit.Status == "writing") {
+			continue
+		}
+		if f.needsRecovery() {
+			f.Status = "missing"
+			continue
+		}
+		delete(s.state.Files, id)
 	}
 	for _, f := range s.state.Files {
 		stem := strings.TrimSuffix(f.Path, filepath.Ext(f.Path))
@@ -141,6 +159,19 @@ func (s *Service) scan() error {
 	s.associateSony()
 	s.identify()
 	return s.save()
+}
+
+func (f *File) needsRecovery() bool {
+	if f.Attempt != nil || (f.MetadataEdit != nil && f.MetadataEdit.Attempt != nil) {
+		return true
+	}
+	// Legacy moves may lack a journal even though the destination is unverified.
+	for _, detail := range f.ErrorDetails {
+		if detail.Code == importerr.SourceMissing {
+			return true
+		}
+	}
+	return false
 }
 
 var dji360Name = regexp.MustCompile(`(?i)^CAM_[0-9]{14}_[0-9]+_D\.(JPG|LRF|WAV|OSV)$`)

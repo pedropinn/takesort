@@ -318,20 +318,25 @@ func TestSonyManifestAndCollisionGuards(t *testing.T) {
 			s := service(t)
 			sonyCard(t, s, "card", 1)
 			manifest := "card/PRIVATE/M4ROOT/MEDIAPRO.XML"
+			proxy := fileAt(t, s, "card/PRIVATE/M4ROOT/SUB/C0001S03.MP4")
 			switch scenario {
 			case "invalid":
 				writeSony(t, s, manifest, "<MediaProfile>")
 			case "escape":
 				writeSony(t, s, manifest, `<MediaProfile><Contents><Material uri="./CLIP/C0001.MP4"><Proxy uri="../../../elsewhere.MP4"/></Material></Contents></MediaProfile>`)
 			case "missing proxy":
-				os.Remove(filepath.Join(s.input, "card/PRIVATE/M4ROOT/SUB/C0001S03.MP4"))
+				if err := os.Remove(filepath.Join(s.input, proxy.Path)); err != nil {
+					t.Fatal(err)
+				}
 			}
 			s.scan()
 			s.scan()
-			proxy := fileAt(t, s, "card/PRIVATE/M4ROOT/SUB/C0001S03.MP4")
 			original := fileAt(t, s, "card/PRIVATE/M4ROOT/CLIP/C0001.MP4")
 			target := proxy
 			if scenario == "missing proxy" {
+				if s.state.Files[proxy.ID] != nil {
+					t.Fatal("removed proxy still listed")
+				}
 				target = original
 			}
 			if scenario == "collision" {

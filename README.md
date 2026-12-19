@@ -26,6 +26,8 @@ A pasta `/media/temp/app` guarda os dados da aplicação:
 O TakeSort não executa importação e limpezas automáticas dentro de `temp/app`.
 
 
+O botão **Editar** grava a data alterada no arquivo em segundo plano. A câmera muda apenas a organização das pastas. A importação aguarda as edições; arquivos cuja edição falhou ficam para revisão e os demais seguem. Datas identificadas pelo nome ou pela modificação não são gravadas automaticamente. Arquivos DJI usam a data de modificação como referência inicial. A importação sem alteração de conteúdo prioriza hard link no mesmo filesystem.
+
 ## Docker Compose
 
 Uma única imagem pública roda os dois modos. Sem argumentos, inicia a versão web. Use `-mode no-web` para o automático. Ambos leem `/media/temp` e organizam em `/media`.
