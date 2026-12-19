@@ -115,8 +115,8 @@ func TestSonyFullCardCleanup(t *testing.T) {
 		t.Fatal(videos, proxies, photos, trash)
 	}
 	writeSony(t, s, ".hidden/aux.bin", "")
-	s.scan()
-	s.scan()
+	mustScan(t, s)
+	mustScan(t, s)
 	importMedia(t, s)
 	if err := runCleanup(s); err != nil {
 		t.Fatal(err)
@@ -158,11 +158,13 @@ func TestSonyCleanupGuardsAndRestart(t *testing.T) {
 				fileAt(t, s, "card/DCIM/DSC0001.JPG").Status = "error"
 			case "divergent XML":
 				writeSony(t, s, xmlPath, strings.ReplaceAll(sonyTestXML, "s-log3-cine", "rec709"))
-				s.scan()
-				s.scan()
+				mustScan(t, s)
+				mustScan(t, s)
 			case "changed destination":
 				f := fileAt(t, s, "card/PRIVATE/M4ROOT/CLIP/C0001.MP4")
-				os.WriteFile(filepath.Join(s.media, f.Destination), []byte("changed"), 0640)
+				if err := os.WriteFile(filepath.Join(s.media, f.Destination), []byte("changed"), 0640); err != nil {
+					t.Fatal(err)
+				}
 			case "new file":
 				writeSony(t, s, "new.MP4", "copying")
 			case "symlink":
@@ -178,8 +180,8 @@ func TestSonyCleanupGuardsAndRestart(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				s.scan()
-				s.scan()
+				mustScan(t, s)
+				mustScan(t, s)
 			}
 			if err := runCleanup(s); err != nil {
 				t.Fatal(err)
@@ -208,8 +210,10 @@ func TestSonyCardsAndOrphans(t *testing.T) {
 	if a.Association == b.Association || a.SonyOriginal == b.SonyOriginal {
 		t.Fatal("cards mixed")
 	}
-	os.Remove(filepath.Join(s.input, "one/PRIVATE/M4ROOT/MEDIAPRO.XML"))
-	s.scan()
+	if err := os.Remove(filepath.Join(s.input, "one/PRIVATE/M4ROOT/MEDIAPRO.XML")); err != nil {
+		t.Fatal(err)
+	}
+	mustScan(t, s)
 	if a.SonyIssue == "" {
 		t.Fatal("orphan not blocked")
 	}
@@ -329,8 +333,8 @@ func TestSonyManifestAndCollisionGuards(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			s.scan()
-			s.scan()
+			mustScan(t, s)
+			mustScan(t, s)
 			original := fileAt(t, s, "card/PRIVATE/M4ROOT/CLIP/C0001.MP4")
 			target := proxy
 			if scenario == "missing proxy" {
@@ -345,8 +349,12 @@ func TestSonyManifestAndCollisionGuards(t *testing.T) {
 					t.Fatal(err)
 				}
 				dst := filepath.Join(s.media, plan[0].Destination)
-				os.MkdirAll(filepath.Dir(dst), 0750)
-				os.WriteFile(dst, []byte("existing"), 0640)
+				if err := os.MkdirAll(filepath.Dir(dst), 0750); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(dst, []byte("existing"), 0640); err != nil {
+					t.Fatal(err)
+				}
 			}
 			plan, err := s.plan(Options{IDs: []string{target.ID}})
 			if err != nil || plan[0].Error == "" {
@@ -367,18 +375,28 @@ func TestSonyCleanupDeletionFailureCanRetry(t *testing.T) {
 	if err := os.Chmod(parent, 0500); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Chmod(parent, 0750)
+	defer func() { _ = os.Chmod(parent, 0750) }()
 	if err := runCleanup(s); err != nil {
 		t.Fatal(err)
 	}
 	if s.state.CleanupError == "" || !s.state.CleanupArmed {
 		t.Fatal("deletion failure not recorded")
 	}
-	os.Chmod(parent, 0750)
+	if err := os.Chmod(parent, 0750); err != nil {
+		t.Fatal(err)
+	}
 	if err := runCleanup(s); err != nil {
 		t.Fatal(err)
 	}
 	if s.state.CleanupError != "" || s.state.CleanupArmed {
 		t.Fatal(s.state.CleanupError)
+	}
+}
+
+// mustScan fails the test when a scan returns an error.
+func mustScan(t *testing.T, s *Service) {
+	t.Helper()
+	if err := s.scan(); err != nil {
+		t.Fatal(err)
 	}
 }
