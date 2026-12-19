@@ -4,107 +4,119 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**TakeSort** — Go daemon that watches `/temp` for new media files (from DJI drones, GoPro cameras, Zoom H4e recorder) and automatically moves them into an organized folder structure at `/media/{YYYY}/{YYYY-MM-DD}/`. Runs as a Docker container on TrueNAS.
+**TakeSort** — Go service that organizes media from DJI drones/360 cameras, GoPro, Sony cards and Zoom recorders. Files dropped into an inbox (`/media/temp`) are moved into `/media/{YYYY}/{YYYY-MM-DD}/` with an adaptive per-day folder layout. Runs as one Docker image on TrueNAS with two modes:
+
+- **web** (default, `cmd/takesort-web`): review queue with a browser UI on `:8080`. Files are scanned, metadata/previews are read in the background, and imports happen after user confirmation (or automatically after 30 days).
+- **no-web** (`cmd/takesort`): fsnotify watcher that imports each stable file automatically.
+
+`docker-entrypoint.sh` selects the mode (`-mode web|no-web`).
 
 ## Build & Dev Commands
 
 ```bash
-make build          # Compile binary to bin/takesort
+make build          # Compile the no-web binary to bin/takesort
 make test           # Run all tests (go test ./... -v)
-make lint           # Run golangci-lint
-make run            # Build and run locally
+make lint           # Run golangci-lint (config in .golangci.yml)
+make run            # Build and run the no-web binary locally
 make clean          # Remove bin/
-make docker-build   # Build Docker image
+make docker-build   # Build Docker image (both binaries)
 make docker-up      # Start container (docker compose up -d)
 make docker-down    # Stop container
 make docker-logs    # Tail container logs
 make release VERSION=v1.0.0  # Tag and push a release
 
-# Run a single package's tests
-go test ./internal/mover/ -v
-
-# Run a specific test
+go run ./cmd/takesort-web                      # Run the web mode locally
+go test ./internal/mover/ -v                   # One package
 go test ./internal/orchestrator/ -v -run TestIntegration_FullMP4Flow
 ```
 
+Tests that need `exiftool`/`ffmpeg` skip when the tools are missing. To run them, use the runtime toolchain, e.g. `docker run --rm -v "$PWD":/src -w /src golang:1.25-alpine sh -c 'apk add exiftool ffmpeg && go test ./internal/capturedate/'`.
+
 ## Architecture
 
-Clean architecture with dependency injection. Module: `github.com/pinn/takesort`.
-
-**Entry point**: `cmd/takesort/main.go` is the composition root — it wires all dependencies and starts the service. No business logic lives here.
-
-**Orchestrator** (`internal/orchestrator/`) coordinates the pipeline through 8 interfaces (DIP). Each internal package implements one concern:
+Module: `github.com/pinn/takesort`. Both binaries share config, layout catalog, date resolution and error codes; the import pipelines are separate.
 
 | Package | Responsibility |
 |---------|---------------|
-| `config` | Env var parsing, configurable paths (watch/media dirs, derived conflicts/errors) |
-| `logger` | slog JSON handler setup |
-| `classifier` | Extension-based file type detection |
-| `mover` | File movement + date-based dest path building + cross-device fallback |
-| `proxy` | Rename LRF/LRV to .mp4 before moving |
-| `trash` | Delete THM/SRT files |
-| `conflict` | Detect duplicate filenames, redirect to `/temp/conflicts/` |
-| `errsink` | Move problem files to `/temp/errors/`, pre-validation (zero-size, no extension) |
-| `debounce` | Poll file size until stable (prevents moving incomplete uploads) |
-| `watcher` | fsnotify-based directory monitoring, ignores conflicts/errors subdirs |
-| `safepath` | Symlink detection and path-traversal validation |
+| `config` | Env var parsing; derives conflicts/errors/state dirs |
+| `appdata` | Reserved `{inbox}/app` area (state, previews), path containment, legacy state migration |
+| `logger` / `logmsg` | slog JSON handler setup / log message constants (no-web mode) |
+| `classifier` | Extension (and Sony card path) based file type detection |
+| `capturedate` | Capture date resolution (ExifTool metadata, DJI/CAM filename, ModTime) and date writing |
+| `sonymeta` | Sony XML sidecar parsing and verification |
+| `layout` | Adaptive day-folder catalog (`layout.json`): profiles, folder moves, import journal and crash recovery |
+| `importerr` | Typed import error codes and details shown in the UI |
+| `orchestrator` | no-web pipeline: debounce, classify, resolve date, layout, move |
+| `watcher` | fsnotify monitoring, ignores conflicts and `app/` |
+| `debounce` | Poll size + ctime until stable (handles SMB pre-allocation) |
+| `mover` | Exclusive publish (hard link, or verified copy+delete across devices) |
+| `proxy` / `trash` / `conflict` / `errsink` | Thin wrappers around `mover`/`os.Remove` used by the orchestrator |
+| `cleanup` | Remove empty inbox subdirectories |
+| `safepath` | Symlink detection |
+| `web` | Review queue service: state (`state.json`), scan, metadata/preview workers, plan/import/rollback, progress SSE, HTTP API and embedded assets |
 
-**Adapter pattern**: `main.go` defines adapter structs that bridge package-level functions to the orchestrator's interfaces. This keeps packages decoupled — they export plain functions, not interface implementations.
+**no-web wiring**: `cmd/takesort/main.go` is the composition root. It defines adapter structs that bridge package-level functions to the orchestrator's interfaces.
 
-## File Processing Pipeline
+**web wiring**: `web.Open` loads state and the layout catalog; `Service.Run` runs the scan/import loop plus two preview workers and one metadata worker; `Service.Handler` serves the API and `internal/web/assets`.
 
-`orchestrator.ProcessFile()` runs this sequence for each detected file:
+## no-web Pipeline (`orchestrator.ProcessFile`)
 
-1. **Reject symlinks** — symlinks are moved to `/temp/errors/`
-2. **Validate** — reject zero-size or no-extension files to `/temp/errors/`
-3. **Classify** — map extension to FileType
-4. **Route** — Unknown → errors, Trash → delete, all others continue
-5. **Build dest path** — `/media/{YYYY}/{YYYY-MM-DD}/[subfolder]` from file's ModTime
-6. **Check conflict** — if dest file exists, redirect to `/temp/conflicts/`
-7. **Process** — Proxy files: rename extension to .mp4 then move; others: move directly
-8. **On error** — move source file to `/temp/errors/`
+1. Skip anything inside `{inbox}/app`
+2. **Reject symlinks** → `{inbox}/conflicts/errors/`
+3. **Validate** — zero-size or no-extension → errors dir
+4. **Classify** — Unknown → **deleted**, Trash → deleted
+5. **Resolve date** — `capturedate.Resolve` (DJI/360 files use ModTime; others metadata, then filename, then ModTime)
+6. **Layout** — recover journal, preview/apply the day profile, compute destination
+7. **Conflict** — destination exists → `{inbox}/conflicts/`
+8. **Import** — journal (`BeginImport`), move (proxies renamed to `.mp4`), `RegisterVerified`
 
-On startup, orphan files already in `/temp` are scanned and processed through the same pipeline.
+Orphans already in the inbox are processed on startup. Empty inbox subdirectories are removed after each file.
 
 ## Configuration
 
 | Env Var | Default | Description |
 |---------|---------|-------------|
-| `TAKESORT_WATCH_DIR` | `/media/temp` | Directory to watch for new files |
-| `TAKESORT_MEDIA_DIR` | `/media` | Root directory for organized output |
-| `TAKESORT_DEBOUNCE_INTERVAL` | `2s` | Interval between file size checks |
-| `TAKESORT_DEBOUNCE_CHECKS` | `5` | Number of consecutive stable size checks before processing |
-| `TAKESORT_LOG_LEVEL` | `info` | Log level (debug, info, warn, error) |
+| `TAKESORT_WATCH_DIR` | `/media/temp` | Inbox to watch/scan |
+| `TAKESORT_MEDIA_DIR` | `/media` | Root for organized output |
+| `TAKESORT_STATE_DIR` | `{inbox}/app/state` | State and layout catalog |
+| `TAKESORT_DEBOUNCE_INTERVAL` | `2s` | Interval between stability checks (also the web scan interval) |
+| `TAKESORT_DEBOUNCE_CHECKS` | `5` | Consecutive stable checks before a file is processed |
+| `TAKESORT_LOG_LEVEL` | `info` | debug, info, warn, error |
+| `TAKESORT_HTTP_ADDR` | `:8080` | web mode listen address |
+| `TAKESORT_PREVIEW_CACHE_BYTES` | `536870912` | web preview cache limit |
+| `TZ` | — | Zone for capture dates (falls back to local, then America/Sao_Paulo) |
 
-`ConflictsDir` and `ErrorsDir` are derived automatically: `{WatchDir}/conflicts` and `{WatchDir}/errors`. For best performance, mount watch and media dirs on the same filesystem so `os.Rename` works without copy.
+Derived: conflicts `{inbox}/conflicts`, errors `{inbox}/conflicts/errors`, previews `{inbox}/app/previews`. Mount inbox and media on the same filesystem so publishing uses hard links instead of copies.
 
-## File Classification & Routing
+## File Classification
 
-| Extension | Type | Destination |
+| Extension | Type | Default folder (adaptive per day) |
 |-----------|------|-------------|
-| `.mp4` | Video | `{date}/` (root) |
-| `.lrf`, `.lrv` | Proxy | `{date}/proxy/` (renamed to .mp4) |
-| `.jpg` | PhotoJPEG | `{date}/photos/jpeg/` |
-| `.dng` | PhotoRAW | `{date}/photos/raw/` |
-| `.wav` | Audio | `{date}/audio/` |
-| `.thm`, `.srt` | Trash | Deleted |
-| other | Unknown | `/temp/errors/` |
+| `.mp4`, `.osv` | Video | `{date}/` |
+| `.lrf`, `.lrv`, Sony `M4ROOT/SUB/*.mp4` | Proxy | `{date}/proxy/` (renamed to `.mp4`) |
+| `.jpg`, `.jpeg` | PhotoJPEG | `{date}/` |
+| `.dng`, `.arw` | PhotoRAW | `{date}/raw/` |
+| `.wav` | Audio | `{date}/` |
+| `.thm`, `.srt`, Sony `M4ROOT/THMBNL/*` | Trash | Deleted |
+| other | Unknown | Deleted (no-web) / listed but never auto-imported (web) |
 
-Classification is case-insensitive.
+Classification is case-insensitive. Sony card paths are only recognized by `classifier.ClassifyInput` (used by the web queue). When a day mixes types, `layout` may move existing files into subfolders; see `layout.Profile.Folder`.
 
 ## Key Patterns
 
-- **Debounce**: 4 consecutive size checks at configurable interval before processing (critical for large 4K video files still being copied)
-- **Cross-device move**: `os.Rename` with fallback to copy+delete when source and dest are on different filesystems (common with Docker volumes)
-- **Graceful shutdown**: SIGINT/SIGTERM cancel the context, stopping watcher and orchestrator cleanly
-- **Version injection**: `main.version` is set via `-ldflags` at build time (Dockerfile `ARG VERSION=dev`)
+- **Exclusive publish**: never overwrite a destination (hard link / `O_EXCL` / `RENAME_NOREPLACE`); sources are removed only after the destination is verified by digest.
+- **Journaled recovery**: `layout.json` (`Incoming`, `Pending`) and `state.json` (`MoveAttempt`, `MetadataEdit`) let a restart finish or roll back interrupted work.
+- **Graceful shutdown**: SIGINT/SIGTERM cancel the context in both binaries.
+- **Version injection**: `main.version` via `-ldflags` (Dockerfile `ARG VERSION=dev`).
+- **Language**: UI text and user-facing errors are Portuguese; code, logs and commit messages are English.
 
 ## Testing
 
-Tests use `testify` (assert/require). Orchestrator tests wire real package adapters (not mocks) against `t.TempDir()` — they exercise the full pipeline on the real filesystem. Integration tests in `internal/orchestrator/integration_test.go` cover end-to-end flows.
+Tests use `testify` and plain `testing`. Orchestrator tests wire real package adapters against `t.TempDir()`; `internal/orchestrator/integration_test.go` covers end-to-end flows. Web tests build a `Service` on temp dirs (`service(t)` helper). Avoid asserting dates built in UTC: date resolution uses `capturedate.Location()`.
 
 ## Branching & CI/CD
 
-- `main` — production: CI auto-increments semver tag, builds multi-arch Docker image (amd64/arm64), pushes to Docker Hub with `latest`, `vX.Y.Z`, and `vX.Y` tags
-- `develop` — dev builds: pushes `dev-latest` and `dev-{sha}` tags to Docker Hub
-- CI runs tests and `golangci-lint` on both branches and PRs
+- `main` — production: CI auto-increments the semver tag, builds the multi-arch image (amd64/arm64) and pushes `latest`, `vX.Y.Z`, `vX.Y` to Docker Hub
+- `develop` — dev builds: pushes `dev-latest` and `dev-{sha}`
+- CI runs tests and `golangci-lint` v2.11.3 on both branches and PRs
+- Commit conventions are in `AGENTS.md`
