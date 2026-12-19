@@ -164,54 +164,6 @@ func newID() string {
 // its state in data. Zero Settings fields select the defaults.
 func Open(input, media, data string, interval time.Duration, checks int, settings Settings) (*Service, error) {
 	s := &Service{previewWake: make(chan struct{}, 1), metadataWake: make(chan struct{}, 1), input: input, media: media, data: data, interval: interval, checks: checks, observations: map[string]observation{}, now: time.Now}
-	for _, p := range []*string{&s.input, &s.media} {
-		absolute, err := filepath.Abs(*p)
-		if err != nil {
-			return nil, err
-		}
-		if err = os.MkdirAll(absolute, 0750); err != nil {
-			return nil, err
-		}
-		*p, err = filepath.EvalSymlinks(absolute)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if err := appdata.Check(s.input); err != nil {
-		return nil, err
-	}
-	if s.data == "" {
-		s.data = appdata.State(s.input)
-	}
-	var err error
-	s.data, err = filepath.Abs(s.data)
-	if err != nil {
-		return nil, err
-	}
-	if err = appdata.Validate(s.media, s.input, s.data); err != nil {
-		return nil, err
-	}
-	if err = os.MkdirAll(s.data, 0750); err != nil {
-		return nil, err
-	}
-	s.data, err = filepath.EvalSymlinks(s.data)
-	if err != nil {
-		return nil, err
-	}
-	if err = appdata.Validate(s.media, s.input, s.data); err != nil {
-		return nil, err
-	}
-	s.previews, err = safePath(s.input, filepath.Join("app", "previews"))
-	if err != nil {
-		return nil, err
-	}
-	if err = os.MkdirAll(s.previews, 0750); err != nil {
-		return nil, err
-	}
-	s.layout = layout.New(s.media, s.input, s.data)
-	if err := s.layout.Recover(); err != nil {
-		return nil, err
-	}
 	s.previewLimit = settings.PreviewCacheBytes
 	if s.previewLimit <= 0 {
 		s.previewLimit = DefaultPreviewCacheBytes
@@ -220,18 +172,95 @@ func Open(input, media, data string, interval time.Duration, checks int, setting
 	if s.doneRetention == 0 {
 		s.doneRetention = DefaultDoneRetention
 	}
-	s.state.Files = map[string]*File{}
-	b, e := os.ReadFile(filepath.Join(s.data, "state.json"))
-	if e == nil {
-		if e = json.Unmarshal(b, &s.state); e != nil {
-			return nil, e
-		}
-		if s.state.Files == nil {
-			s.state.Files = map[string]*File{}
-		}
-	} else if !os.IsNotExist(e) {
-		return nil, e
+	if err := s.resolveRoots(); err != nil {
+		return nil, err
 	}
+	s.layout = layout.New(s.media, s.input, s.data)
+	if err := s.layout.Recover(); err != nil {
+		return nil, err
+	}
+	existing, err := s.loadState()
+	if err != nil {
+		return nil, err
+	}
+	s.resumeState()
+	if existing {
+		if err := s.migrateDates(); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.cleanupPreviews(); err != nil {
+		slog.Warn("preview cleanup", "error", err)
+	}
+	return s, nil
+}
+
+// resolveRoots makes input, media and state absolute and symlink-free, creates
+// them, and rejects overlaps that would let imports consume application data.
+func (s *Service) resolveRoots() error {
+	for _, p := range []*string{&s.input, &s.media} {
+		absolute, err := filepath.Abs(*p)
+		if err != nil {
+			return err
+		}
+		if err = os.MkdirAll(absolute, 0750); err != nil {
+			return err
+		}
+		if *p, err = filepath.EvalSymlinks(absolute); err != nil {
+			return err
+		}
+	}
+	if err := appdata.Check(s.input); err != nil {
+		return err
+	}
+	if s.data == "" {
+		s.data = appdata.State(s.input)
+	}
+	var err error
+	if s.data, err = filepath.Abs(s.data); err != nil {
+		return err
+	}
+	// Validate before creating the state dir, and again once links are resolved.
+	if err = appdata.Validate(s.media, s.input, s.data); err != nil {
+		return err
+	}
+	if err = os.MkdirAll(s.data, 0750); err != nil {
+		return err
+	}
+	if s.data, err = filepath.EvalSymlinks(s.data); err != nil {
+		return err
+	}
+	if err = appdata.Validate(s.media, s.input, s.data); err != nil {
+		return err
+	}
+	if s.previews, err = safePath(s.input, filepath.Join("app", "previews")); err != nil {
+		return err
+	}
+	return os.MkdirAll(s.previews, 0750)
+}
+
+// loadState reads state.json and reports whether one existed.
+func (s *Service) loadState() (bool, error) {
+	s.state.Files = map[string]*File{}
+	b, err := os.ReadFile(filepath.Join(s.data, "state.json"))
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err = json.Unmarshal(b, &s.state); err != nil {
+		return false, err
+	}
+	if s.state.Files == nil {
+		s.state.Files = map[string]*File{}
+	}
+	return true, nil
+}
+
+// resumeState re-queues manual date edits from older records, re-enrolls
+// pending metadata reads and restores the progress of interrupted imports.
+func (s *Service) resumeState() {
 	for _, f := range s.state.Files {
 		if f.DateSource == dateManual && f.MetadataEdit == nil && capturedate.Eligible(f.Path) && (f.Status == StatusPending || f.Status == StatusError || f.Status == StatusQueued) {
 			target := f.CaptureTime
@@ -261,27 +290,27 @@ func Open(input, media, data string, interval time.Duration, checks int, setting
 			break
 		}
 	}
-	if b != nil {
-		changed := 0
-		for _, f := range s.state.Files {
-			before := f.Date
-			refreshDate(f)
-			if f.Date != before {
-				changed++
-			}
-		}
-		s.identify()
-		if err := s.save(); err != nil {
-			return nil, err
-		}
-		if changed > 0 {
-			slog.Info("pending CAM dates recalculated", "count", changed)
+}
+
+// migrateDates recalculates automatic dates of reviewable files under the
+// current rules and persists the result.
+func (s *Service) migrateDates() error {
+	changed := 0
+	for _, f := range s.state.Files {
+		before := f.Date
+		refreshDate(f)
+		if f.Date != before {
+			changed++
 		}
 	}
-	if err := s.cleanupPreviews(); err != nil {
-		slog.Warn("preview cleanup", "error", err)
+	s.identify()
+	if err := s.save(); err != nil {
+		return err
 	}
-	return s, nil
+	if changed > 0 {
+		slog.Info("pending CAM dates recalculated", "count", changed)
+	}
+	return nil
 }
 
 // safePath rejects symlinks in every existing component, including parents.
