@@ -70,7 +70,7 @@ Module: `github.com/pinn/takesort`. Both binaries share config, layout catalog, 
 7. **Conflict** — destination exists → `{inbox}/conflicts/`
 8. **Import** — journal (`BeginImport`), move (proxies renamed to `.mp4`), `RegisterVerified`
 
-Orphans already in the inbox are processed on startup. Empty inbox subdirectories are removed after each file.
+`orchestrator/queue.go` debounces every detected path concurrently and imports stable files one at a time. Orphans already in the inbox are processed on startup before new events. Empty inbox subdirectories are removed whenever the queue drains.
 
 ## Configuration
 

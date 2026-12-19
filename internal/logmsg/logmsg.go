@@ -60,11 +60,8 @@ const (
 
 // Orphan processing
 const (
-	OrphanScanFailed          = "orphan scan failed"
-	OrphanProcessingStarted   = "processing orphan files"
-	OrphanDebounceDisappeared = "orphan disappeared during debounce"
-	OrphanDebounceFailed      = "orphan debounce failed"
-	OrphanProcessFailed       = "orphan processing failed"
+	OrphanScanFailed        = "orphan scan failed"
+	OrphanProcessingStarted = "processing orphan files"
 )
 
 // Cleanup

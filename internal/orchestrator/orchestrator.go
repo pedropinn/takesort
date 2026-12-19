@@ -15,7 +15,6 @@ import (
 
 	"github.com/pinn/takesort/internal/capturedate"
 	"github.com/pinn/takesort/internal/classifier"
-	"github.com/pinn/takesort/internal/debounce"
 	"github.com/pinn/takesort/internal/logmsg"
 	"github.com/pinn/takesort/internal/safepath"
 )
@@ -248,27 +247,20 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 
 	ignoreDirs := []string{o.deps.ConflictDir, appdata.Root(o.deps.WatchDir)}
 
-	// Process orphan files left in watch dir from previous runs
+	q := newQueue(ctx, o, ignoreDirs)
+	go q.process()
+
+	// Orphans left in the watch dir by previous runs are debounced together and
+	// imported before new events are consumed.
 	orphans, err := ScanExisting(o.deps.WatchDir, ignoreDirs, o.deps.Logger)
 	if err != nil {
 		o.deps.Logger.Error(logmsg.OrphanScanFailed, "error", err)
 	} else if len(orphans) > 0 {
 		o.deps.Logger.Info(logmsg.OrphanProcessingStarted, "count", len(orphans))
 		for _, path := range orphans {
-			o.deps.Logger.Debug(logmsg.DebounceStarted, "path", path)
-			if err := debounce.WaitForStability(ctx, path, o.deps.DebounceInterval, o.deps.DebounceChecks); err != nil {
-				if errors.Is(err, debounce.ErrFileDisappeared) {
-					o.deps.Logger.Warn(logmsg.OrphanDebounceDisappeared, "path", path)
-					continue
-				}
-				o.deps.Logger.Error(logmsg.OrphanDebounceFailed, "path", path, "error", err)
-				continue
-			}
-			o.deps.Logger.Debug(logmsg.DebounceComplete, "path", path)
-			if err := o.ProcessFile(path); err != nil {
-				o.deps.Logger.Error(logmsg.OrphanProcessFailed, "path", path, "error", err)
-			}
+			q.add(path)
 		}
+		q.wait()
 	}
 
 	// Clean up any empty subdirectories left after orphan processing
@@ -300,29 +292,14 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			o.deps.Logger.Info(logmsg.OrchestratorStopping)
+			q.wait()
 			return nil
 		case path, ok := <-events:
 			if !ok {
+				q.wait()
 				return nil
 			}
-			o.deps.Logger.Debug(logmsg.DebounceStarted, "path", path)
-			if err := debounce.WaitForStability(ctx, path, o.deps.DebounceInterval, o.deps.DebounceChecks); err != nil {
-				if errors.Is(err, debounce.ErrFileDisappeared) {
-					o.deps.Logger.Warn(logmsg.DebounceFileDisappeared, "path", path)
-					continue
-				}
-				o.deps.Logger.Error(logmsg.DebounceFailed, "path", path, "error", err)
-				continue
-			}
-			o.deps.Logger.Debug(logmsg.DebounceComplete, "path", path)
-			if err := o.ProcessFile(path); err != nil {
-				o.deps.Logger.Error(logmsg.FileProcessFailed, "path", path, "error", err)
-			}
-
-			// Clean up any empty subdirectories after processing
-			if err := o.deps.DirCleaner.CleanEmptyDirs(o.deps.WatchDir, ignoreDirs); err != nil {
-				o.deps.Logger.Error(logmsg.CleanupAfterFileFailed, "error", err)
-			}
+			q.add(path)
 		}
 	}
 }
