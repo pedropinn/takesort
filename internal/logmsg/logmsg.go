@@ -38,7 +38,7 @@ const (
 	FileSymlinkRejected  = "symlink rejected"
 	FileValidationFailed = "file failed validation"
 	FileClassified       = "file classified"
-	FileUnknownRejected  = "unknown file type, moving to errors"
+	FileUnknownDeleting  = "unknown file type, deleting"
 	FileTrashDeleting    = "deleting trash file"
 	FileStatFailed       = "failed to stat file"
 	FileDateResolved     = "date resolved"

@@ -443,9 +443,9 @@ func TestIntegration_SDCardStructureMixedTypesAndHiddenDirs(t *testing.T) {
 	// Trash file deleted
 	assert.NoFileExists(t, thmFile)
 
-	// Unknown file kept for review in the errors directory
+	// Unknown file deleted (not moved to errors)
 	assert.NoFileExists(t, logFile)
-	assert.FileExists(t, filepath.Join(errorsDir, "MISC.log"))
+	assert.NoFileExists(t, filepath.Join(errorsDir, "MISC.log"))
 
 	// Hidden directories deleted
 	assert.NoDirExists(t, hiddenTrashDir)

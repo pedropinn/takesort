@@ -1,6 +1,7 @@
 package orchestrator_test
 
 import (
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -169,7 +170,7 @@ func TestProcessFile_THMDeletedAfterClassification(t *testing.T) {
 	assert.NoFileExists(t, srcFile)
 }
 
-func TestProcessFile_UnknownExtensionMovedToErrors(t *testing.T) {
+func TestProcessFile_UnknownExtensionDeleted(t *testing.T) {
 	tmpDir := t.TempDir()
 	watchDir := filepath.Join(tmpDir, "temp")
 	mediaDir := filepath.Join(tmpDir, "media")
@@ -186,8 +187,33 @@ func TestProcessFile_UnknownExtensionMovedToErrors(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.NoFileExists(t, srcFile)
-	// Unknown files are kept for manual review instead of being deleted.
-	assert.FileExists(t, filepath.Join(errorsDir, "readme.xyz"))
+	assert.NoFileExists(t, filepath.Join(errorsDir, "readme.xyz"))
+}
+
+// Unknown files are deleted, so every common photo/video format must be
+// imported instead.
+func TestProcessFile_CommonMediaImportedNotDeleted(t *testing.T) {
+	tmpDir := t.TempDir()
+	watchDir := filepath.Join(tmpDir, "temp")
+	mediaDir := filepath.Join(tmpDir, "media")
+	conflictDir := filepath.Join(tmpDir, "temp", "conflicts")
+	errorsDir := filepath.Join(tmpDir, "temp", "conflicts", "errors")
+	require.NoError(t, os.MkdirAll(watchDir, 0o755))
+	modTime := time.Date(2026, 3, 15, 12, 0, 0, 0, capturedate.Location())
+	orch := newTestOrchestrator(mediaDir, watchDir, conflictDir, errorsDir)
+	for _, name := range []string{"CLIP.MOV", "IMG.HEIC", "PHOTO.CR3", "VID.INSV"} {
+		src := filepath.Join(watchDir, name)
+		require.NoError(t, os.WriteFile(src, []byte("media "+name), 0o644))
+		require.NoError(t, os.Chtimes(src, modTime, modTime))
+		require.NoError(t, orch.ProcessFile(src), name)
+		assert.NoFileExists(t, src, name)
+		var found bool
+		_ = filepath.WalkDir(filepath.Join(mediaDir, "2026", "2026-03-15"), func(p string, d fs.DirEntry, err error) error {
+			found = found || (err == nil && d.Name() == name)
+			return nil
+		})
+		assert.True(t, found, "%s should be imported into the day folder", name)
+	}
 }
 
 func TestProcessFile_ZeroSizeStillMovedToErrors(t *testing.T) {

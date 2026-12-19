@@ -164,9 +164,9 @@ func (o *Orchestrator) triage(path string, logger *slog.Logger) (ft classifier.F
 	ft = o.deps.Classifier.Classify(path)
 	logger.Info(logmsg.FileClassified, "type", ft)
 	switch ft {
-	case classifier.Unknown: // kept for manual review
-		logger.Warn(logmsg.FileUnknownRejected)
-		return ft, true, o.deps.ErrorSink.MoveToErrors(path, o.deps.ErrorsDir)
+	case classifier.Unknown: // card leftovers (logs, sidecars); media is always classified
+		logger.Info(logmsg.FileUnknownDeleting)
+		return ft, true, o.deps.Trash.DeleteTrash(path)
 	case classifier.Trash:
 		logger.Info(logmsg.FileTrashDeleting)
 		return ft, true, o.deps.Trash.DeleteTrash(path)

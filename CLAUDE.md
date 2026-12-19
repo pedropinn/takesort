@@ -67,7 +67,7 @@ Module: `github.com/pinn/takesort`. Both binaries share config, layout catalog, 
 1. Skip anything inside `{inbox}/app`
 2. **Reject symlinks** → `{inbox}/conflicts/errors/`
 3. **Validate** — zero-size or no-extension → errors dir
-4. **Classify** — Unknown → errors dir (kept for review), Trash → deleted
+4. **Classify** — Unknown and Trash → deleted
 5. **Resolve date** — `capturedate.Resolve` (DJI/360 files use ModTime; others metadata, then filename, then ModTime)
 6. **Layout** — recover journal, preview/apply the day profile, compute destination
 7. **Conflict** — destination exists → `{inbox}/conflicts/`
@@ -96,15 +96,15 @@ Derived: conflicts `{inbox}/conflicts`, errors `{inbox}/conflicts/errors`, previ
 
 | Extension | Type | Default folder (adaptive per day) |
 |-----------|------|-------------|
-| `.mp4`, `.osv` | Video | `{date}/` |
+| `.mp4`, `.osv`, `.mov`, `.m4v`, `.avi`, `.mkv`, `.mts`, `.m2ts`, `.mxf`, `.3gp`, `.insv`, `.360` | Video | `{date}/` |
 | `.lrf`, `.lrv`, Sony `M4ROOT/SUB/*.mp4` | Proxy | `{date}/proxy/` (renamed to `.mp4`) |
-| `.jpg`, `.jpeg` | PhotoJPEG | `{date}/` |
-| `.dng`, `.arw` | PhotoRAW | `{date}/raw/` |
+| `.jpg`, `.jpeg`, `.heic`, `.heif`, `.png`, `.tif`, `.tiff`, `.webp`, `.insp` | PhotoJPEG | `{date}/` |
+| `.dng`, `.arw`, `.cr2`, `.cr3`, `.nef`, `.raf`, `.orf`, `.rw2`, `.pef`, `.srw`, `.gpr` | PhotoRAW | `{date}/raw/` |
 | `.wav` | Audio | `{date}/` |
 | `.thm`, `.srt`, Sony `M4ROOT/THMBNL/*` | Trash | Deleted |
-| other | Unknown | `{inbox}/conflicts/errors/` (no-web) / listed but never auto-imported (web) |
+| other | Unknown | Deleted (no-web) / listed, never auto-imported, removed by the web inbox cleanup |
 
-Classification is case-insensitive. Both modes classify with `classifier.ClassifyInput`, which also recognizes Sony card paths. When a day mixes types, `layout` may move existing files into subfolders; see `layout.Profile.Folder`.
+Classification is case-insensitive. Unknown files are deleted, so every photo/video format must be in `classifier.extMap`. Dates are read from metadata for all media (`capturedate.Eligible`); manual dates are written only to `capturedate.Writable` formats. Both modes classify with `classifier.ClassifyInput`, which also recognizes Sony card paths. When a day mixes types, `layout` may move existing files into subfolders; see `layout.Profile.Folder`.
 
 ## Key Patterns
 

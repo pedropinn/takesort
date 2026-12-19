@@ -14,7 +14,8 @@ A mesma regra vale para a importação default, custom e automática, dentro de 
 
 No modo custom disponivel atravéz interface web, `MM-DD` e `câmera` ficam antes dessa organização quando selecionados.
 Proxies contam como vídeos e recebem extensão `.mp4`.
-Arquivos `.thm` e `.srt` são excluídos.
+Reconhece vídeos (`.mp4`, `.mov`, `.insv`, `.mts`, `.mxf`, ...), fotos (`.jpg`, `.heic`, `.png`, `.tiff`, ...) e RAW (`.dng`, `.arw`, `.cr3`, `.nef`, ...).
+Arquivos `.thm`, `.srt` e qualquer outro formato desconhecido (logs, sidecars do cartão) são excluídos.
 
 Ao importar novos arquivos para uma pasta existente, a aplicação pode reorganizar os arquivos que ele já importou. Por exemplo: se um dia tinha apenas vídeos e você adicionar fotos, os vídeos vão para `videos/` e as fotos para `photo/`. Na web, essas mudanças aparecem na revisão antes de confirmar. Arquivos sem registro no histórico ficam sem alteração
 
