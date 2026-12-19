@@ -53,11 +53,14 @@ Module: `github.com/pinn/takesort`. Both binaries share config, layout catalog, 
 | `proxy` / `trash` / `conflict` / `errsink` | Thin wrappers around `mover`/`os.Remove` used by the orchestrator |
 | `cleanup` | Remove empty inbox subdirectories |
 | `safepath` | Symlink detection |
+| `fsutil` | Shared primitives: `SyncDir`, `HashFile`, `Within`/`WithinAny`, `Identity`, `RenameNoReplace` — use these instead of new copies |
 | `web` | Review queue service: state (`state.json`), scan, metadata/preview workers, plan/import/rollback, progress SSE, HTTP API and embedded assets |
 
 **no-web wiring**: `cmd/takesort/main.go` is the composition root. It defines adapter structs that bridge package-level functions to the orchestrator's interfaces.
 
-**web wiring**: `web.Open` loads state and the layout catalog; `Service.Run` runs the scan/import loop plus two preview workers and one metadata worker; `Service.Handler` serves the API and `internal/web/assets`.
+**web wiring**: `web.Open(…, web.Settings)` resolves roots, loads state and the layout catalog; `Service.Run` runs the scan/import loop plus two preview workers and one metadata worker; `Service.Handler` maps routes to `handle*` methods behind `secureHeaders`.
+
+**web state**: file and date-edit lifecycles are `web.Status` / `web.EditStatus` constants (`status.go`); never compare against bare strings. `history.go` forgets imported files after `TAKESORT_DONE_RETENTION`, except during an import or while `CleanupArmed` (inbox cleanup reads imported originals). `layout.Store` caches the parsed catalog in memory, keyed by the file's inode/size/mtime; always go through its methods.
 
 ## no-web Pipeline (`orchestrator.ProcessFile`)
 
