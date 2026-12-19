@@ -90,6 +90,7 @@ type Deps struct {
 type Orchestrator struct {
 	layoutMu sync.Mutex
 	deps     Deps
+	store    *layout.Store
 }
 
 // New creates an Orchestrator with the provided dependencies.
@@ -97,7 +98,12 @@ func New(deps Deps) *Orchestrator {
 	if deps.DebounceChecks == 0 {
 		deps.DebounceChecks = 4
 	}
-	return &Orchestrator{deps: deps}
+	data := deps.StateDir
+	if data == "" {
+		data = appdata.State(deps.WatchDir)
+	}
+	// One catalog per process lets layout.Store reuse its in-memory copy.
+	return &Orchestrator{deps: deps, store: layout.New(deps.MediaDir, deps.WatchDir, data)}
 }
 
 // ProcessFile runs the full pipeline for a single file.
@@ -304,10 +310,4 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 	}
 }
 
-func (o *Orchestrator) catalog() *layout.Store {
-	data := o.deps.StateDir
-	if data == "" {
-		data = appdata.State(o.deps.WatchDir)
-	}
-	return layout.New(o.deps.MediaDir, o.deps.WatchDir, data)
-}
+func (o *Orchestrator) catalog() *layout.Store { return o.store }

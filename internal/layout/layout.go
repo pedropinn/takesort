@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -95,6 +96,31 @@ type state struct {
 type Store struct {
 	mu                sync.Mutex
 	root, inbox, file string
+
+	// cache holds the last catalog read or written, keyed by the file's
+	// fingerprint, so repeated calls skip re-reading and re-parsing it.
+	cache       *state
+	fingerprint string
+}
+
+// clone returns a deep copy; callers mutate the state they load.
+func (st state) clone() state {
+	out := st
+	out.Entries = make(map[string]Entry, len(st.Entries))
+	for k, v := range st.Entries {
+		out.Entries[k] = v
+	}
+	out.Pending = append([]Move(nil), st.Pending...)
+	if st.Incoming != nil {
+		in := *st.Incoming
+		out.Incoming = &in
+	}
+	return out
+}
+
+// catalogFingerprint changes whenever layout.json is replaced or rewritten.
+func catalogFingerprint(info os.FileInfo) string {
+	return identity(info) + "/" + strconv.FormatInt(info.Size(), 10) + "/" + strconv.FormatInt(info.ModTime().UnixNano(), 10)
 }
 
 func New(root, inbox, data string) *Store {
@@ -144,10 +170,18 @@ func (s *Store) load() (state, error) {
 	if err := appdata.Validate(s.root, s.inbox, data); err != nil {
 		return st, importerr.Wrap(importerr.InvalidPath, err)
 	}
-	b, e := os.ReadFile(s.file)
+	info, e := os.Stat(s.file)
 	if os.IsNotExist(e) {
+		s.cache = nil
 		return st, nil
 	}
+	if e != nil {
+		return st, importerr.Wrap(importerr.LayoutCatalog, e)
+	}
+	if s.cache != nil && s.fingerprint == catalogFingerprint(info) {
+		return s.cache.clone(), nil
+	}
+	b, e := os.ReadFile(s.file)
 	if e != nil {
 		return st, importerr.Wrap(importerr.LayoutCatalog, e)
 	}
@@ -160,7 +194,19 @@ func (s *Store) load() (state, error) {
 	if st.Entries == nil {
 		st.Entries = map[string]Entry{}
 	}
+	s.remember(st)
 	return st, nil
+}
+
+// remember caches st under the current fingerprint of the catalog file.
+func (s *Store) remember(st state) {
+	info, err := os.Stat(s.file)
+	if err != nil {
+		s.cache = nil
+		return
+	}
+	cached := st.clone()
+	s.cache, s.fingerprint = &cached, catalogFingerprint(info)
 }
 func (s *Store) save(st state) error {
 	if e := os.MkdirAll(filepath.Dir(s.file), 0750); e != nil {
@@ -192,6 +238,11 @@ func (s *Store) save(st state) error {
 			e = d.Sync()
 			_ = d.Close()
 		}
+	}
+	if e == nil {
+		s.remember(st)
+	} else {
+		s.cache = nil
 	}
 	return importerr.Wrap(importerr.LayoutCatalog, e)
 }
