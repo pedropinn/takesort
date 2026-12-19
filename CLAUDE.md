@@ -100,7 +100,7 @@ Derived: conflicts `{inbox}/conflicts`, errors `{inbox}/conflicts/errors`, previ
 | `.thm`, `.srt`, Sony `M4ROOT/THMBNL/*` | Trash | Deleted |
 | other | Unknown | `{inbox}/conflicts/errors/` (no-web) / listed but never auto-imported (web) |
 
-Classification is case-insensitive. Sony card paths are only recognized by `classifier.ClassifyInput` (used by the web queue). When a day mixes types, `layout` may move existing files into subfolders; see `layout.Profile.Folder`.
+Classification is case-insensitive. Both modes classify with `classifier.ClassifyInput`, which also recognizes Sony card paths. When a day mixes types, `layout` may move existing files into subfolders; see `layout.Profile.Folder`.
 
 ## Key Patterns
 

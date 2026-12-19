@@ -25,7 +25,7 @@ import (
 type classifierAdapter struct{}
 
 func (classifierAdapter) Classify(filename string) classifier.FileType {
-	return classifier.Classify(filename)
+	return classifier.ClassifyInput(filename)
 }
 
 type validatorAdapter struct{}
@@ -366,4 +366,29 @@ func TestProcessFileNeverConsumesInternalAppFiles(t *testing.T) {
 		require.NoError(t, orch.ProcessFile(src))
 		assert.FileExists(t, src)
 	}
+}
+
+func TestProcessFile_SonyCardProxyAndThumbnail(t *testing.T) {
+	root := t.TempDir()
+	watch := filepath.Join(root, "in")
+	media := filepath.Join(root, "media")
+	conflicts := filepath.Join(watch, "conflicts")
+	sub := filepath.Join(watch, "card", "PRIVATE", "M4ROOT", "SUB")
+	thumbs := filepath.Join(watch, "card", "PRIVATE", "M4ROOT", "THMBNL")
+	require.NoError(t, os.MkdirAll(sub, 0750))
+	require.NoError(t, os.MkdirAll(thumbs, 0750))
+	proxyFile := filepath.Join(sub, "C0001S03.MP4")
+	thumb := filepath.Join(thumbs, "C0001T01.JPG")
+	day := time.Date(2026, 6, 7, 12, 0, 0, 0, capturedate.Location())
+	for _, p := range []string{proxyFile, thumb} {
+		require.NoError(t, os.WriteFile(p, []byte("sony"), 0640))
+		require.NoError(t, os.Chtimes(p, day, day))
+	}
+	orch := newTestOrchestrator(media, watch, conflicts, filepath.Join(conflicts, "errors"))
+
+	require.NoError(t, orch.ProcessFile(proxyFile))
+	require.NoError(t, orch.ProcessFile(thumb))
+
+	assert.FileExists(t, filepath.Join(media, "2026", "2026-06-07", "proxy", "C0001S03.mp4"))
+	assert.NoFileExists(t, thumb)
 }

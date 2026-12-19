@@ -30,7 +30,7 @@ var version = "dev"
 type classifierAdapter struct{}
 
 func (classifierAdapter) Classify(filename string) classifier.FileType {
-	return classifier.Classify(filename)
+	return classifier.ClassifyInput(filename)
 }
 
 type validatorAdapter struct{}
