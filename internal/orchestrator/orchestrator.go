@@ -263,7 +263,7 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 		for _, path := range orphans {
 			o.deps.Logger.Debug(logmsg.DebounceStarted, "path", path)
 			if err := debounce.WaitForStability(ctx, path, o.deps.DebounceInterval, o.deps.DebounceChecks); err != nil {
-				if err == debounce.ErrFileDisappeared {
+				if errors.Is(err, debounce.ErrFileDisappeared) {
 					o.deps.Logger.Warn(logmsg.OrphanDebounceDisappeared, "path", path)
 					continue
 				}
@@ -313,7 +313,7 @@ func (o *Orchestrator) Run(ctx context.Context) error {
 			}
 			o.deps.Logger.Debug(logmsg.DebounceStarted, "path", path)
 			if err := debounce.WaitForStability(ctx, path, o.deps.DebounceInterval, o.deps.DebounceChecks); err != nil {
-				if err == debounce.ErrFileDisappeared {
+				if errors.Is(err, debounce.ErrFileDisappeared) {
 					o.deps.Logger.Warn(logmsg.DebounceFileDisappeared, "path", path)
 					continue
 				}
