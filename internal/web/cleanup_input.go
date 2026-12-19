@@ -79,11 +79,11 @@ func (s *Service) finalCleanup() error {
 	}
 	files := map[string]*File{}
 	for _, f := range s.state.Files {
-		if previous := files[f.Path]; previous == nil || previous.Status == "done" || f.Status != "done" {
+		if previous := files[f.Path]; previous == nil || previous.Status == StatusDone || f.Status != StatusDone {
 			copy := *f
 			files[f.Path] = &copy
 		}
-		if f.Kind != "unknown" && f.Kind != "trash" && (f.Status != "done" || f.Error != "" || f.SonyIssue != "") {
+		if f.Kind != "unknown" && f.Kind != "trash" && (f.Status != StatusDone || f.Error != "" || f.SonyIssue != "") {
 			return fail(fmt.Errorf("Limpeza aguardando importação de %s", f.Path))
 		}
 	}
@@ -93,7 +93,7 @@ func (s *Service) finalCleanup() error {
 		if f == nil || obs.Count < max(s.checks, 2) || info.Size() != f.Size || !info.ModTime().Equal(f.Modified) || (f.Kind != "unknown" && f.Kind != "trash") {
 			return fail(fmt.Errorf("Limpeza suspensa: arquivo novo, alterado ou pendente: %s", path))
 		}
-		if f.MetadataEdit != nil && f.MetadataEdit.Status != "done" {
+		if f.MetadataEdit != nil && f.MetadataEdit.Status != EditDone {
 			return fail(fmt.Errorf("Limpeza aguardando revisão de %s", path))
 		}
 	}
@@ -111,7 +111,7 @@ func (s *Service) finalCleanup() error {
 			}
 			sidecar := files[path]
 			original := files[sidecar.SonyOriginal]
-			if original == nil || original.Status != "done" || original.resultDigest() == "" {
+			if original == nil || original.Status != StatusDone || original.resultDigest() == "" {
 				return fmt.Errorf("XML sem original importado e verificado: %s", path)
 			}
 			dst, err := s.destinationPath(original.Destination)
@@ -139,7 +139,7 @@ func (s *Service) finalCleanup() error {
 		return fail(verifyErr)
 	}
 	for _, f := range s.state.Files {
-		if f.Kind != "unknown" && f.Kind != "trash" && (f.Status != "done" || f.Error != "" || f.SonyIssue != "") {
+		if f.Kind != "unknown" && f.Kind != "trash" && (f.Status != StatusDone || f.Error != "" || f.SonyIssue != "") {
 			return fail(fmt.Errorf("Limpeza suspensa: importação pendente de %s", f.Path))
 		}
 	}
@@ -180,9 +180,9 @@ func (s *Service) finalCleanup() error {
 		}
 		delete(inventory, path)
 		f := s.state.Files[files[path].ID]
-		f.Status = "done"
+		f.Status = StatusDone
 		f.DoneAt = s.now()
-		f.Destination = "DELETE"
+		f.Destination = deleteDestination
 		f.Error = ""
 		f.ErrorDetails = nil
 		s.finishProgress(f)
@@ -203,10 +203,10 @@ func (s *Service) finalCleanup() error {
 	// A crash may occur after unlink but before saving that residue's status.
 	for _, f := range s.state.Files {
 		if f.Kind == "unknown" || f.Kind == "trash" {
-			if f.Status != "done" {
+			if f.Status != StatusDone {
 				f.DoneAt = s.now()
 			}
-			f.Status, f.Destination, f.Error = "done", "DELETE", ""
+			f.Status, f.Destination, f.Error = StatusDone, deleteDestination, ""
 			f.ErrorDetails = nil
 			s.finishProgress(f)
 		}

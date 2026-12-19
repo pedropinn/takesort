@@ -46,7 +46,7 @@ func (s *Service) pruneHistory() {
 	now := s.now()
 	expired := []string{}
 	for id, f := range s.state.Files {
-		if f.Status == "done" && now.Sub(doneSince(f)) > s.doneRetention {
+		if f.Status == StatusDone && now.Sub(doneSince(f)) > s.doneRetention {
 			expired = append(expired, id)
 		}
 	}

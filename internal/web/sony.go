@@ -46,13 +46,13 @@ func (s *Service) associateSony() {
 	for _, f := range s.state.Files {
 		key := strings.ToLower(filepath.Clean(f.Path))
 		previous := byPath[key]
-		if previous != nil && previous.Status != "done" && f.Status != "done" {
+		if previous != nil && previous.Status != StatusDone && f.Status != StatusDone {
 			ambiguous[key] = true
 		}
-		if previous == nil || previous.Status == "done" || f.Status != "done" {
+		if previous == nil || previous.Status == StatusDone || f.Status != StatusDone {
 			byPath[key] = f
 		}
-		if f.Status != "done" && f.Status != "queued" && f.Status != "moving" {
+		if f.Status != StatusDone && f.Status != StatusQueued && f.Status != StatusMoving {
 			f.SonyIssue = ""
 			if f.Kind == "proxy" && sonyRoot(f.Path) != "" {
 				f.SonyIssue = "Proxy Sony sem associação comprovada no MEDIAPRO.XML"
@@ -104,7 +104,7 @@ func (s *Service) associateSony() {
 			if ambiguous[key] {
 				return nil
 			}
-			if f := byPath[key]; f != nil && f.Status != "missing" {
+			if f := byPath[key]; f != nil && f.Status != StatusMissing {
 				return f
 			}
 			return nil
@@ -133,7 +133,7 @@ func (s *Service) associateSony() {
 			}
 			proxy := resolve(m.Proxy.URI)
 			if proxy == nil {
-				if original.Status != "done" {
+				if original.Status != StatusDone {
 					original.SonyIssue = "Proxy Sony referenciado ainda não está disponível"
 				}
 				continue

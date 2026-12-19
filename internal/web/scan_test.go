@@ -82,11 +82,11 @@ func TestRemovedFileMustStabilizeAgain(t *testing.T) {
 
 func TestScanPreservesHistoryAndUnfinishedWork(t *testing.T) {
 	s := service(t)
-	for _, status := range []string{"queued", "moving"} {
-		add(t, s, status+".wav").Status = status
+	for _, status := range []Status{"queued", "moving"} {
+		add(t, s, string(status)+".wav").Status = status
 	}
-	for _, status := range []string{"queued", "writing"} {
-		add(t, s, "edit-"+status+".jpg").MetadataEdit = &DateEdit{Status: status}
+	for _, status := range []EditStatus{"queued", "writing"} {
+		add(t, s, "edit-"+string(status)+".jpg").MetadataEdit = &DateEdit{Status: status}
 	}
 	move := add(t, s, "rollback.wav")
 	move.Status, move.Attempt = "error", &MoveAttempt{}

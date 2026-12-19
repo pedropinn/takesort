@@ -20,7 +20,7 @@ func (s *Service) importQueued() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, f := range s.state.Files {
-		if f.Status == "queued" || f.Status == "moving" {
+		if f.Status == StatusQueued || f.Status == StatusMoving {
 			return true
 		}
 	}
@@ -92,7 +92,7 @@ func (s *Service) previewWorker(ctx context.Context) {
 			}
 		}
 		for _, f := range s.state.Files {
-			if (f.Status == "pending" || f.Status == "error") && (f.Kind == "photos" || f.Kind == "videos" || f.Kind == "proxy") && seen[f.ID] != previewKey(f) {
+			if (f.Status == StatusPending || f.Status == StatusError) && (f.Kind == "photos" || f.Kind == "videos" || f.Kind == "proxy") && seen[f.ID] != previewKey(f) {
 				files = append(files, *f)
 			}
 		}

@@ -23,7 +23,7 @@ func (s *Service) sharePreviews() {
 	// Moving JPEGs keep their shared cache available to pending RAWs.
 	for _, f := range files {
 		ext := strings.ToLower(filepath.Ext(f.Path))
-		eligible := f.Status == "pending" || f.Status == "error" || f.Status == "queued" || f.Status == "moving"
+		eligible := f.Status == StatusPending || f.Status == StatusError || f.Status == StatusQueued || f.Status == StatusMoving
 		if (ext == ".jpg" || ext == ".jpeg") && eligible {
 			stem := strings.TrimSuffix(f.Path, filepath.Ext(f.Path))
 			if jpgs[stem] == nil {
@@ -41,7 +41,7 @@ func (s *Service) sharePreviews() {
 		jpg := jpgs[stem]
 		if jpg == nil {
 			imported := s.state.Files[previous[f.ID]]
-			if imported != nil && imported.Status == "done" && imported.Error == "" && strings.TrimSuffix(imported.Path, filepath.Ext(imported.Path)) == stem {
+			if imported != nil && imported.Status == StatusDone && imported.Error == "" && strings.TrimSuffix(imported.Path, filepath.Ext(imported.Path)) == stem {
 				jpg = imported
 			}
 		}

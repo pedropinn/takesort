@@ -70,7 +70,7 @@ type File struct {
 	Detached          bool               `json:"detached"`
 	MetadataRead      bool               `json:"metadataRead"`
 	Conflict          bool               `json:"conflict"`
-	Status            string             `json:"status"`
+	Status            Status             `json:"status"`
 	Error             string             `json:"error"`
 	Destination       string             `json:"destination"`
 	Digest            string             `json:"digest,omitempty"`
@@ -238,13 +238,13 @@ func OpenWithSettings(input, media, data string, interval time.Duration, checks 
 		return nil, e
 	}
 	for _, f := range s.state.Files {
-		if f.DateSource == dateManual && f.MetadataEdit == nil && capturedate.Eligible(f.Path) && (f.Status == "pending" || f.Status == "error" || f.Status == "queued") {
+		if f.DateSource == dateManual && f.MetadataEdit == nil && capturedate.Eligible(f.Path) && (f.Status == StatusPending || f.Status == StatusError || f.Status == StatusQueued) {
 			target := f.CaptureTime
 			if target.IsZero() {
 				target = capturedate.Manual(f.Date, f.Modified.In(capturedate.Location()), f.Path)
 			}
 			s.state.DateEditSequence++
-			f.MetadataEdit = &DateEdit{Version: 1, Target: target, Status: "queued", Sequence: s.state.DateEditSequence}
+			f.MetadataEdit = &DateEdit{Version: 1, Target: target, Status: EditQueued, Sequence: s.state.DateEditSequence}
 		}
 		if metadataPending(f) && f.MetadataCycle == 0 {
 			s.enrollMetadata(f)
@@ -252,7 +252,7 @@ func OpenWithSettings(input, media, data string, interval time.Duration, checks 
 	}
 	active := []string{}
 	for id, f := range s.state.Files {
-		if f.Status == "queued" || f.Status == "moving" {
+		if f.Status == StatusQueued || f.Status == StatusMoving {
 			active = append(active, id)
 		}
 	}
@@ -261,7 +261,7 @@ func OpenWithSettings(input, media, data string, interval time.Duration, checks 
 	}
 	s.refreshProgress()
 	for _, id := range active {
-		if s.state.Files[id].Status == "moving" {
+		if s.state.Files[id].Status == StatusMoving {
 			s.progressView.Current = CurrentProgress{ID: id, Path: s.state.Files[id].Path, Stage: "recovering"}
 			break
 		}

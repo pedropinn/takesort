@@ -161,7 +161,7 @@ func (s *Service) Handler() http.Handler {
 		defer s.mu.Unlock()
 		for _, id := range q.IDs {
 			f := s.state.Files[id]
-			if f == nil || f.Status == "moving" || f.Status == "done" || f.Status == "queued" && (q.Camera != nil || q.Association != "") {
+			if f == nil || f.Status == StatusMoving || f.Status == StatusDone || f.Status == StatusQueued && (q.Camera != nil || q.Association != "") {
 				http.Error(w, "arquivo indisponível", http.StatusConflict)
 				return
 			}
@@ -237,7 +237,7 @@ func (s *Service) planHandler(confirm bool) http.HandlerFunc {
 			for _, item := range p {
 				destination := item.Destination
 				if item.Action == "delete" {
-					destination = "DELETE"
+					destination = deleteDestination
 				}
 				revision, reviewed := o.Expected["layout:"+item.Group]
 				if expected, ok := o.Expected[item.ID]; !ok || expected != destination || ((reviewed || len(item.Moves) > 0) && revision != item.LayoutRevision) {
@@ -262,12 +262,12 @@ func (s *Service) planHandler(confirm bool) http.HandlerFunc {
 				f.LayoutProfile = item.Profile
 				f.Destination = item.Destination
 				if item.Action == "delete" {
-					f.Destination = "DELETE"
+					f.Destination = deleteDestination
 				}
 				if f.Kind == "trash" {
-					f.Status = "pending"
+					f.Status = StatusPending
 				} else {
-					f.Status = "queued"
+					f.Status = StatusQueued
 				}
 				f.Error = ""
 				f.ErrorDetails = nil

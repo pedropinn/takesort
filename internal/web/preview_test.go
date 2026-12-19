@@ -12,8 +12,8 @@ import (
 )
 
 func TestPreviewGenerationAndMoveCache(t *testing.T) {
-	for _, status := range []string{"pending", "error", "queued", "moving", "missing", "unstable"} {
-		t.Run(status, func(t *testing.T) {
+	for _, status := range []Status{"pending", "error", "queued", "moving", "missing", "unstable"} {
+		t.Run(string(status), func(t *testing.T) {
 			s := service(t)
 			f := add(t, s, "photo.JPG")
 			f.Status = status

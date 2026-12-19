@@ -46,8 +46,8 @@ func TestCAMDatesStayConsistentAcrossFormats(t *testing.T) {
 }
 func TestLegacyDateMigrationPreservesProtectedRecords(t *testing.T) {
 	s := service(t)
-	ids := map[string]string{}
-	for i, status := range []string{"pending", "error", "unstable", "queued", "moving", "done", "missing"} {
+	ids := map[Status]string{}
+	for i, status := range []Status{"pending", "error", "unstable", "queued", "moving", "done", "missing"} {
 		f := add(t, s, fmt.Sprintf("CAM_20261119105342_%04d_D.OSV", i))
 		ids[status] = f.ID
 	}

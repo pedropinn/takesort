@@ -38,7 +38,7 @@ func (s *Service) scan() error {
 	// linear search over the whole state for every walked file.
 	active := make(map[string]*File, len(s.state.Files))
 	for _, f := range s.state.Files {
-		if f.Status != "done" {
+		if f.Status != StatusDone {
 			active[f.Path] = f
 		}
 	}
@@ -82,10 +82,10 @@ func (s *Service) scan() error {
 		s.observations[rel] = obs
 		if old := active[rel]; old != nil {
 			old.Kind = kind(path)
-			if old.MetadataEdit != nil && (old.MetadataEdit.Status == "queued" || old.MetadataEdit.Status == "writing") {
+			if old.MetadataEdit != nil && (old.MetadataEdit.Status == EditQueued || old.MetadataEdit.Status == EditWriting) {
 				return nil
 			}
-			if old.Status == "moving" || old.Status == "queued" {
+			if old.Status == StatusMoving || old.Status == StatusQueued {
 				return nil
 			}
 			if old.Size != st.Size() || !old.Modified.Equal(st.ModTime()) {
@@ -98,13 +98,13 @@ func (s *Service) scan() error {
 				old.MetadataNext = time.Time{}
 				old.MetadataErrors = nil
 				s.enrollMetadata(old)
-				old.Status = "unstable"
+				old.Status = StatusUnstable
 			}
-			if obs.Count < s.checks && old.Status == "pending" {
-				old.Status = "unstable"
+			if obs.Count < s.checks && old.Status == StatusPending {
+				old.Status = StatusUnstable
 			}
-			if obs.Count >= s.checks && st.Size() > 0 && (old.Status == "unstable" || old.Status == "missing") {
-				old.Status = "pending"
+			if obs.Count >= s.checks && st.Size() > 0 && (old.Status == StatusUnstable || old.Status == StatusMissing) {
+				old.Status = StatusPending
 			}
 			if old.Kind == "unknown" || old.Kind == "trash" {
 				old.MetadataRead, old.DateRead = true, true
@@ -117,7 +117,7 @@ func (s *Service) scan() error {
 			return nil
 		}
 		date, source := automaticDate(rel, st.ModTime())
-		f := &File{ID: newID(), Path: rel, Size: st.Size(), Modified: st.ModTime(), FirstSeen: s.now(), Date: date, DateSource: source, Kind: kind(path), Status: "pending"}
+		f := &File{ID: newID(), Path: rel, Size: st.Size(), Modified: st.ModTime(), FirstSeen: s.now(), Date: date, DateSource: source, Kind: kind(path), Status: StatusPending}
 		if f.Kind == "unknown" || f.Kind == "trash" {
 			f.MetadataRead, f.DateRead = true, true
 		}
@@ -135,14 +135,14 @@ func (s *Service) scan() error {
 		}
 	}
 	for id, f := range s.state.Files {
-		if found[f.Path] || f.Status == "done" || f.Status == "queued" || f.Status == "moving" {
+		if found[f.Path] || f.Status == StatusDone || f.Status == StatusQueued || f.Status == StatusMoving {
 			continue
 		}
-		if edit := f.MetadataEdit; edit != nil && (edit.Status == "queued" || edit.Status == "writing") {
+		if edit := f.MetadataEdit; edit != nil && (edit.Status == EditQueued || edit.Status == EditWriting) {
 			continue
 		}
 		if f.needsRecovery() {
-			f.Status = "missing"
+			f.Status = StatusMissing
 			continue
 		}
 		delete(s.state.Files, id)
@@ -204,7 +204,7 @@ func cameraFallback(path string) (string, string) {
 func (s *Service) identify() {
 	groups := map[string][]*File{}
 	for _, f := range s.state.Files {
-		if f.Status == "done" || f.Status == "missing" || f.Status == "queued" || f.Status == "moving" {
+		if f.Status == StatusDone || f.Status == StatusMissing || f.Status == StatusQueued || f.Status == StatusMoving {
 			continue
 		}
 		f.Camera = ""
@@ -327,7 +327,7 @@ func (s *Service) refreshMode(mode string) error {
 		s.state.MetadataCycle++
 	}
 	for _, f := range s.state.Files {
-		if f.Status != "pending" && f.Status != "error" && f.Status != "unstable" {
+		if f.Status != StatusPending && f.Status != StatusError && f.Status != StatusUnstable {
 			continue
 		}
 		if !metadataPending(f) {

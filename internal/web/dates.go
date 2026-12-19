@@ -32,7 +32,7 @@ func refreshDate(f *File) {
 		f.DateSource = dateLegacy
 	}
 	switch f.Status {
-	case "pending", "error", "unstable":
+	case StatusPending, StatusError, StatusUnstable:
 	default:
 		return
 	}

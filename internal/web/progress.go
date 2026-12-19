@@ -16,7 +16,7 @@ type ImportEntry struct {
 	Path   string             `json:"path"`
 	Size   int64              `json:"size"`
 	Delete bool               `json:"delete"`
-	Status string             `json:"status"`
+	Status Status             `json:"status"`
 }
 type ImportSession struct {
 	ID        string                 `json:"id"`
@@ -71,7 +71,7 @@ func sessionActive(session *ImportSession) bool {
 		return false
 	}
 	for _, e := range session.Entries {
-		if e.Status == "queued" || e.Status == "moving" {
+		if e.Status == StatusQueued || e.Status == StatusMoving {
 			return true
 		}
 	}
@@ -93,7 +93,7 @@ func (s *Service) enrollProgress(ids []string) {
 		if f == nil {
 			continue
 		}
-		session.Entries[id] = ImportEntry{ID: id, Path: f.Path, Size: f.Size, Delete: f.Destination == "DELETE", Status: f.Status}
+		session.Entries[id] = ImportEntry{ID: id, Path: f.Path, Size: f.Size, Delete: f.Destination == deleteDestination, Status: f.Status}
 	}
 }
 func (s *Service) finishProgress(f *File) {
@@ -107,7 +107,7 @@ func (s *Service) finishProgress(f *File) {
 	}
 	e.Status = f.Status
 	e.Errors = f.ErrorDetails
-	if e.Status == "error" && len(e.Errors) == 0 {
+	if e.Status == StatusError && len(e.Errors) == 0 {
 		e.Errors = importerr.Legacy(f.Error)
 	}
 	session.Entries[f.ID] = e
@@ -124,7 +124,7 @@ func (s *Service) refreshProgress() {
 		view.Visible = !session.Dismissed
 		view.Active = sessionActive(session)
 		for _, e := range session.Entries {
-			if e.Status == "error" {
+			if e.Status == StatusError {
 				details := e.Errors
 				if len(details) == 0 {
 					message := ""
@@ -137,10 +137,10 @@ func (s *Service) refreshProgress() {
 			}
 			if e.Delete {
 				view.Discards.Count++
-				if e.Status == "done" {
+				if e.Status == StatusDone {
 					view.Discarded.Count++
 				}
-				if e.Status == "error" {
+				if e.Status == StatusError {
 					view.DiscardFailures++
 				}
 				continue
@@ -149,9 +149,9 @@ func (s *Service) refreshProgress() {
 			view.Total.Bytes += e.Size
 			amount := &view.Remaining
 			switch e.Status {
-			case "done":
+			case StatusDone:
 				amount = &view.Done
-			case "error":
+			case StatusError:
 				amount = &view.Failed
 			}
 			amount.Count++
@@ -160,7 +160,7 @@ func (s *Service) refreshProgress() {
 	}
 	days := map[string]*MetadataDayProgress{}
 	for _, f := range s.state.Files {
-		if f.Status == "done" {
+		if f.Status == StatusDone {
 			continue
 		}
 		day := days[f.Date]
@@ -169,10 +169,10 @@ func (s *Service) refreshProgress() {
 			days[f.Date] = day
 		}
 		day.Total++
-		complete := (f.MetadataRead && (!capturedate.Eligible(f.Path) || f.DateRead)) || f.Status == "missing"
+		complete := (f.MetadataRead && (!capturedate.Eligible(f.Path) || f.DateRead)) || f.Status == StatusMissing
 		if complete {
 			day.Done++
-			if len(f.MetadataErrors) > 0 || f.Status == "missing" {
+			if len(f.MetadataErrors) > 0 || f.Status == StatusMissing {
 				day.Failed++
 			}
 		}
@@ -198,7 +198,7 @@ func (s *Service) refreshProgress() {
 	defer s.progressMu.Unlock()
 	if view.Active && s.progressView.ID == view.ID {
 		entry := session.Entries[s.progressView.Current.ID]
-		if entry.Status == "queued" || entry.Status == "moving" {
+		if entry.Status == StatusQueued || entry.Status == StatusMoving {
 			view.Current = s.progressView.Current
 		}
 	}

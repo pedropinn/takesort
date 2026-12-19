@@ -13,7 +13,7 @@ var cachedPreviewName = regexp.MustCompile(`^[0-9a-f]{64}\.(jpg|missing)$`)
 // fallback image and a shared JPEG image, even if that JPEG was already imported.
 func (s *Service) previewNeededLocked(key string) bool {
 	for _, f := range s.state.Files {
-		if f.Status == "done" && f.Error == "" {
+		if f.Status == StatusDone && f.Error == "" {
 			continue
 		}
 		if ownPreviewKey(f) == key || previewKey(f) == key {
@@ -39,7 +39,7 @@ func (s *Service) cleanupPreviews() error {
 	s.mu.Lock()
 	live := map[string]bool{}
 	for _, f := range s.state.Files {
-		if f.Status != "done" || f.Error != "" {
+		if f.Status != StatusDone || f.Error != "" {
 			live[ownPreviewKey(f)] = true
 			live[previewKey(f)] = true
 		}

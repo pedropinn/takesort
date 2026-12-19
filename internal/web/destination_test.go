@@ -42,8 +42,8 @@ func TestNestedInboxImportAndScan(t *testing.T) {
 	}
 }
 func TestNestedInboxRejectsUnsafeDestinations(t *testing.T) {
-	for _, status := range []string{"queued", "moving"} {
-		t.Run(status, func(t *testing.T) {
+	for _, status := range []Status{"queued", "moving"} {
+		t.Run(string(status), func(t *testing.T) {
 			s := nestedService(t)
 			f := add(t, s, "clip.WAV")
 			f.Date = "2026-11-17"

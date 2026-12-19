@@ -16,7 +16,7 @@ type DateEdit struct {
 	Applied  string             `json:"applied"`
 	Version  uint64             `json:"version"`
 	Target   time.Time          `json:"target"`
-	Status   string             `json:"status"`
+	Status   EditStatus         `json:"status"`
 	Sequence uint64             `json:"sequence"`
 	Errors   []importerr.Detail `json:"errors,omitempty"`
 	Attempt  *DateEditAttempt   `json:"attempt,omitempty"`
@@ -33,7 +33,7 @@ func (s *Service) enqueueDate(f *File, day string) {
 	if !capturedate.Eligible(f.Path) {
 		return
 	}
-	if day == f.Date && (f.MetadataEdit == nil || f.MetadataEdit.Status != "error") {
+	if day == f.Date && (f.MetadataEdit == nil || f.MetadataEdit.Status != EditError) {
 		return
 	}
 	previous := f.CaptureTime
@@ -44,14 +44,14 @@ func (s *Service) enqueueDate(f *File, day string) {
 	if f.MetadataEdit != nil {
 		edit = *f.MetadataEdit
 	}
-	if edit.Status == "error" {
+	if edit.Status == EditError {
 		edit.Attempt = nil
 	}
 	edit.Version++
 	edit.Target = capturedate.Manual(day, previous, f.Path)
-	edit.Status = "queued"
+	edit.Status = EditQueued
 	if edit.Attempt == nil && edit.Applied == day {
-		edit.Status = "done"
+		edit.Status = EditDone
 	}
 	s.state.DateEditSequence++
 	edit.Sequence = s.state.DateEditSequence
@@ -66,7 +66,7 @@ func (s *Service) enqueueDate(f *File, day string) {
 func (s *Service) dateWork() (bool, error) {
 	files := []*File{}
 	for _, f := range s.state.Files {
-		if f.MetadataEdit != nil && (f.MetadataEdit.Status == "queued" || f.MetadataEdit.Status == "writing") {
+		if f.MetadataEdit != nil && (f.MetadataEdit.Status == EditQueued || f.MetadataEdit.Status == EditWriting) {
 			files = append(files, f)
 		}
 	}
@@ -79,7 +79,7 @@ func (s *Service) dateWork() (bool, error) {
 	if edit.Attempt == nil {
 		edit.Attempt = &DateEditAttempt{Version: edit.Version, Target: edit.Target, Temp: filepath.Join(filepath.Dir(f.Path), ".takesort-edit-"+newID()+filepath.Ext(f.Path))}
 	}
-	edit.Status = "writing"
+	edit.Status = EditWriting
 	f.MetadataEdit = &edit
 	if err := s.save(); err != nil {
 		return true, err
@@ -92,10 +92,10 @@ func (s *Service) dateWork() (bool, error) {
 	f = s.state.Files[file.ID]
 	current := *f.MetadataEdit
 	if err != nil {
-		current.Status = "error"
+		current.Status = EditError
 		current.Errors = importerr.Details(importerr.Wrap(importerr.DateEditFailed, err))
 		if current.Version != attempt.Version {
-			current.Status = "queued"
+			current.Status = EditQueued
 			if !attempt.Ready {
 				current.Attempt = nil
 			}
@@ -121,9 +121,9 @@ func (s *Service) dateWork() (bool, error) {
 		}
 		current.Applied = attempt.Target.Format("2006-01-02")
 		current.Attempt = nil
-		current.Status = "done"
+		current.Status = EditDone
 		if current.Version != attempt.Version {
-			current.Status = "queued"
+			current.Status = EditQueued
 		}
 	}
 	if len(s.state.Notifications) > 200 {
@@ -243,16 +243,16 @@ func (s *Service) validateQueuedDates() error {
 	profiles := map[string]layout.Profile{}
 	stale := map[string]bool{}
 	for _, f := range s.state.Files {
-		if f.Status == "queued" && f.ConfirmedDate != "" && f.ConfirmedDate != f.Date {
+		if f.Status == StatusQueued && f.ConfirmedDate != "" && f.ConfirmedDate != f.Date {
 			stale[f.LayoutGroup] = true
 		}
 	}
 	for _, f := range s.state.Files {
-		if f.Status != "queued" {
+		if f.Status != StatusQueued {
 			continue
 		}
-		if f.MetadataEdit != nil && f.MetadataEdit.Status == "error" {
-			f.Status = "pending"
+		if f.MetadataEdit != nil && f.MetadataEdit.Status == EditError {
+			f.Status = StatusPending
 			if session := s.state.ImportSession; session != nil {
 				delete(session.Entries, f.ID)
 			}
@@ -267,12 +267,12 @@ func (s *Service) validateQueuedDates() error {
 	for group, p := range profiles {
 		resolved, moves, err := s.layout.Preview(group, p, s.layoutSeeds())
 		for _, f := range s.state.Files {
-			if f.Status != "queued" || f.LayoutGroup != group {
+			if f.Status != StatusQueued || f.LayoutGroup != group {
 				continue
 			}
 			expected := filepath.Join(group, resolved.Folder(effectiveKind(f)), filepath.Base(f.Destination))
 			if stale[group] || err != nil || expected != f.Destination || f.ConfirmedMoves != "" && layout.Revision(moves) != f.ConfirmedMoves {
-				f.Status = "pending"
+				f.Status = StatusPending
 				f.Error = "Destinos alterados após editar datas; revise novamente."
 				f.ReviewRequired = true
 				f.ErrorDetails = importerr.Details(importerr.New(importerr.ImportReview, f.Error))

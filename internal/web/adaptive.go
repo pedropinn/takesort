@@ -10,7 +10,7 @@ import (
 func (s *Service) layoutSeeds() []layout.Entry {
 	entries := []layout.Entry{}
 	for _, f := range s.state.Files {
-		if f.Status == "done" && f.Destination != "DELETE" && f.resultDigest() != "" {
+		if f.Status == StatusDone && f.Destination != deleteDestination && f.resultDigest() != "" {
 			group := f.LayoutGroup
 			if group == "" {
 				group = layout.LegacyGroup(f.Destination, effectiveKind(f))
@@ -39,7 +39,7 @@ func (s *Service) adaptivePlan(items []PlanItem) ([]PlanItem, error) {
 	seeds := s.layoutSeeds()
 	for group, p := range profiles {
 		for _, f := range s.state.Files {
-			if !selected[f.ID] && f.LayoutGroup == group && (f.Status == "queued" || f.Status == "moving") {
+			if !selected[f.ID] && f.LayoutGroup == group && (f.Status == StatusQueued || f.Status == StatusMoving) {
 				return nil, importerr.New(importerr.LayoutBusy, "grupo em importação; revise ao terminar")
 			}
 		}

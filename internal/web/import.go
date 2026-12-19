@@ -72,7 +72,7 @@ func (s *Service) plan(o Options) ([]PlanItem, error) {
 			return nil, importerr.New(importerr.InvalidPath, "pasta app reservada à aplicação")
 		}
 		p := PlanItem{ID: id, Source: f.Path, Action: "move"}
-		if f.Status != "pending" && f.Status != "error" {
+		if f.Status != StatusPending && f.Status != StatusError {
 			p.Error = "arquivo indisponível ou em processamento"
 			p.ErrorDetails = importerr.Details(importerr.New(importerr.FileUnavailable, p.Error))
 		}
@@ -184,7 +184,7 @@ func (s *Service) execute(f *File) (result error) {
 		s.mu.Lock()
 		for _, entry := range entries {
 			if strings.HasPrefix(entry.ID, "web:") {
-				if previous := s.state.Files[strings.TrimPrefix(entry.ID, "web:")]; previous != nil && previous.Status == "done" {
+				if previous := s.state.Files[strings.TrimPrefix(entry.ID, "web:")]; previous != nil && previous.Status == StatusDone {
 					previous.Destination = entry.Path
 				}
 			}
@@ -197,13 +197,13 @@ func (s *Service) execute(f *File) (result error) {
 	}
 	// Validate before registering rollback, so an old unsafe journal cannot
 	// finalize or remove a file inside the inbox after a configuration change.
-	if f.Destination != "DELETE" {
+	if f.Destination != deleteDestination {
 		if _, err := s.destinationPath(f.Destination); err != nil {
 			return importerr.Wrap(importerr.InvalidPath, err)
 		}
 	}
 	stage := "preparing"
-	if f.Status == "moving" {
+	if f.Status == StatusMoving {
 		stage = "recovering"
 	}
 	phaseContext(s.contextFor(f), stage, 0)
@@ -216,7 +216,7 @@ func (s *Service) execute(f *File) (result error) {
 			if srcErr == nil && dstErr == nil {
 				if _, err := os.Stat(src); os.IsNotExist(err) {
 					if sum, err := s.fileDigest(s.contextFor(f), dst); err == nil && sum == f.resultDigest() {
-						f.Status, f.Error, f.Attempt = "done", "", nil
+						f.Status, f.Error, f.Attempt = StatusDone, "", nil
 						result = s.persist(f)
 						return
 					}
@@ -232,9 +232,9 @@ func (s *Service) execute(f *File) (result error) {
 		return importerr.Wrap(importerr.InvalidPath, e)
 	}
 	st, e := os.Stat(src)
-	if os.IsNotExist(e) && f.Status == "moving" {
-		if f.Destination == "DELETE" {
-			f.Status = "done"
+	if os.IsNotExist(e) && f.Status == StatusMoving {
+		if f.Destination == deleteDestination {
+			f.Status = StatusDone
 			f.Attempt = nil
 			return s.persist(f)
 		}
@@ -244,7 +244,7 @@ func (s *Service) execute(f *File) (result error) {
 		}
 		d, de := s.fileDigest(s.contextFor(f), dst)
 		if de == nil && d == f.resultDigest() {
-			f.Status = "done"
+			f.Status = StatusDone
 			f.Attempt = nil
 			return s.persist(f)
 		}
@@ -256,8 +256,8 @@ func (s *Service) execute(f *File) (result error) {
 	if st.Size() != f.Size || !st.ModTime().Equal(f.Modified) {
 		return importerr.New(importerr.SourceChanged, "arquivo mudou desde a revisão")
 	}
-	if f.Destination == "DELETE" {
-		f.Status = "moving"
+	if f.Destination == deleteDestination {
+		f.Status = StatusMoving
 		f.Attempt = &MoveAttempt{Files: map[string]string{}}
 		if e = s.persist(f); e != nil {
 			return importerr.Wrap(importerr.StatePersist, e)
@@ -266,7 +266,7 @@ func (s *Service) execute(f *File) (result error) {
 		if e = os.Remove(src); e != nil {
 			return importerr.Wrap(importerr.SourceRemove, e)
 		}
-		f.Status = "done"
+		f.Status = StatusDone
 		f.Attempt = nil
 		return s.persist(f)
 	}
@@ -287,7 +287,7 @@ func (s *Service) execute(f *File) (result error) {
 	if err := s.contextFor(f).Err(); err != nil {
 		return importerr.Wrap(importerr.CopyWrite, err)
 	}
-	if f.Status != "moving" {
+	if f.Status != StatusMoving {
 		if _, e = os.Lstat(dst); !os.IsNotExist(e) {
 			return importerr.New(importerr.DestinationExists, "destino já existe")
 		}
@@ -296,7 +296,7 @@ func (s *Service) execute(f *File) (result error) {
 		if e != nil {
 			return importerr.Wrap(importerr.DestinationStat, e)
 		}
-		f.Status = "moving"
+		f.Status = StatusMoving
 		f.Attempt = &MoveAttempt{Files: map[string]string{}}
 		if e = s.persist(f); e != nil {
 			return importerr.Wrap(importerr.StatePersist, e)
@@ -325,7 +325,7 @@ func (s *Service) execute(f *File) (result error) {
 		if err != nil || sum != f.resultDigest() {
 			return importerr.New(importerr.RecoveryMismatch, "movimentação requer revisão; destino preservado")
 		}
-		f.Status = "done"
+		f.Status = StatusDone
 		f.Error = ""
 		f.Attempt = nil
 		return s.persist(f)
@@ -367,14 +367,14 @@ func (s *Service) execute(f *File) (result error) {
 	if e = fsutil.SyncDir(filepath.Dir(src)); e != nil {
 		return importerr.Wrap(importerr.DirectorySync, e)
 	}
-	f.Status = "done"
+	f.Status = StatusDone
 	f.Error = ""
 	f.Attempt = nil
 	return s.persist(f)
 }
 func (s *Service) persist(f *File) (result error) {
 	// Catalog verification can read large files; keep it outside the queue mutex.
-	if f.Status == "done" && f.LayoutGroup != "" && f.Destination != "DELETE" {
+	if f.Status == StatusDone && f.LayoutGroup != "" && f.Destination != deleteDestination {
 		if err := s.layout.RegisterVerified(layout.Entry{ID: "web:" + f.ID, Group: f.LayoutGroup, Path: f.Destination, Kind: effectiveKind(f), Size: f.Size, Modified: f.Modified.UnixNano(), Digest: f.resultDigest()}); err != nil {
 			return err
 		}
@@ -382,14 +382,14 @@ func (s *Service) persist(f *File) (result error) {
 	s.mu.Lock()
 	defer func() {
 		s.mu.Unlock()
-		if result == nil && f.Status == "done" && f.Error == "" {
+		if result == nil && f.Status == StatusDone && f.Error == "" {
 			if err := s.cleanupPreviews(); err != nil {
 				slog.Warn("preview cleanup", "error", err)
 			}
 		}
 	}()
 	copy := *f
-	if copy.Status == "done" && copy.DoneAt.IsZero() {
+	if copy.Status == StatusDone && copy.DoneAt.IsZero() {
 		copy.DoneAt = s.now()
 	}
 	if f.Attempt != nil {
@@ -399,7 +399,7 @@ func (s *Service) persist(f *File) (result error) {
 		}
 	}
 	s.state.Files[f.ID] = &copy
-	if f.Status == "done" {
+	if f.Status == StatusDone {
 		s.finishProgress(f)
 	}
 	if f.MetadataWarning != "" {
@@ -429,16 +429,16 @@ func (s *Service) work() error {
 	// The mutex also serializes manual confirmation against deadline processing.
 	var next *File
 	for _, f := range s.state.Files {
-		if f.Kind == "trash" && f.Status == "queued" {
-			f.Status = "pending"
+		if f.Kind == "trash" && f.Status == StatusQueued {
+			f.Status = StatusPending
 			s.state.CleanupArmed = true
 			continue
 		}
-		if f.Status == "moving" {
+		if f.Status == StatusMoving {
 			next = f
 			break
 		}
-		if f.Status == "queued" && next == nil {
+		if f.Status == StatusQueued && next == nil {
 			next = f
 		}
 	}
@@ -454,7 +454,7 @@ func (s *Service) work() error {
 		s.mu.Lock()
 		if e := err; e != nil {
 			f = s.state.Files[copy.ID]
-			f.Status = "error"
+			f.Status = StatusError
 			f.Error = e.Error()
 			f.ErrorDetails = importerr.Details(e)
 			s.finishProgress(f)
@@ -466,7 +466,7 @@ func (s *Service) work() error {
 	}
 	ids := []string{}
 	for _, f := range s.state.Files {
-		if !f.ReviewRequired && (f.MetadataEdit == nil || f.MetadataEdit.Status != "error") && (!capturedate.Eligible(f.Path) || f.DateRead) && f.Status == "pending" && f.Kind != "unknown" && f.Kind != "trash" && !f.Conflict && !s.now().Before(f.FirstSeen.Add(30*24*time.Hour)) {
+		if !f.ReviewRequired && (f.MetadataEdit == nil || f.MetadataEdit.Status != EditError) && (!capturedate.Eligible(f.Path) || f.DateRead) && f.Status == StatusPending && f.Kind != "unknown" && f.Kind != "trash" && !f.Conflict && !s.now().Before(f.FirstSeen.Add(30*24*time.Hour)) {
 			ids = append(ids, f.ID)
 		}
 	}
@@ -480,7 +480,7 @@ func (s *Service) work() error {
 	for _, p := range plan {
 		f := s.state.Files[p.ID]
 		if p.Error != "" {
-			f.Status = "error"
+			f.Status = StatusError
 			f.Error = p.Error
 			f.ErrorDetails = p.ErrorDetails
 			continue
@@ -490,13 +490,13 @@ func (s *Service) work() error {
 		f.LayoutProfile = p.Profile
 		f.Destination = p.Destination
 		if p.Action == "delete" {
-			f.Destination = "DELETE"
+			f.Destination = deleteDestination
 		}
-		f.Status = "queued"
+		f.Status = StatusQueued
 	}
 	queued := []string{}
 	for _, p := range plan {
-		if s.state.Files[p.ID].Status == "queued" {
+		if s.state.Files[p.ID].Status == StatusQueued {
 			queued = append(queued, p.ID)
 		}
 	}
@@ -552,7 +552,7 @@ func (s *Service) fileDigest(ctx context.Context, path string) (string, error) {
 // Caller holds the queue lock. Drain ready work without a scan/debounce delay per file.
 func (s *Service) hasQueuedWork() bool {
 	for _, f := range s.state.Files {
-		if f.Status == "queued" || f.Status == "moving" || f.MetadataEdit != nil && (f.MetadataEdit.Status == "queued" || f.MetadataEdit.Status == "writing") {
+		if f.Status == StatusQueued || f.Status == StatusMoving || f.MetadataEdit != nil && (f.MetadataEdit.Status == EditQueued || f.MetadataEdit.Status == EditWriting) {
 			return true
 		}
 	}

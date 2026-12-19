@@ -162,9 +162,9 @@ func (s *Service) ensureOwnPreview(ctx context.Context, file File, background bo
 	}
 	s.mu.Lock()
 	current := s.state.Files[file.ID]
-	valid := current != nil && previewKey(current) == previewKey(&file) && (current.Status == "pending" || current.Status == "error" || current.Status == "queued")
+	valid := current != nil && previewKey(current) == previewKey(&file) && (current.Status == StatusPending || current.Status == StatusError || current.Status == StatusQueued)
 	s.mu.Unlock()
-	if !valid || (file.Status != "pending" && file.Status != "error" && file.Status != "queued") {
+	if !valid || (file.Status != StatusPending && file.Status != StatusError && file.Status != StatusQueued) {
 		return "", true, errors.New("arquivo indisponível")
 	}
 	source, err := safePath(s.input, file.Path)
