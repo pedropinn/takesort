@@ -19,3 +19,7 @@
 .day-metadata{display:inline-flex;align-items:center;gap:8px;font-size:.85rem;color:#235b43}.metadata-circle{display:inline-block;width:20px;height:20px;flex-shrink:0;border-radius:50%;background:conic-gradient(#235b43 var(--progress),#dce5df 0);position:relative}.metadata-circle::after{content:"";position:absolute;inset:4px;border-radius:50%;background:white}
 
 .day-metadata{flex-wrap:wrap;gap:12px}.day-counter{display:inline-flex;align-items:center;gap:6px}
+
+.selection-actions{display:flex;align-items:center;gap:8px}.icon-button{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px}.danger{background:#9c341a;border-color:#9c341a;color:white}.danger:hover{background:#7d2812}#delete-list{max-height:260px;overflow:auto;overflow-wrap:anywhere;background:#f4f6f2;border-radius:8px;padding:12px 12px 12px 32px;line-height:1.6}#cancel-delete{margin-right:10px}
+
+.auxiliary-files{border:0;padding:0;margin:24px 0;color:#586b60}.auxiliary-files ul{margin:0;padding-left:20px;font-size:.85rem;line-height:1.7;overflow-wrap:anywhere}

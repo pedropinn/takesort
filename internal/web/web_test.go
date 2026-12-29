@@ -323,7 +323,7 @@ func TestPublishFallbacks(t *testing.T) {
 	for _, mode := range []string{"hardlink", "cross-device", "unsupported-link", "exclusive-copy"} {
 		t.Run(mode, func(t *testing.T) {
 			s := service(t)
-			f := add(t, s, "CAM_20261117030821_0061_D.LRF")
+			f := add(t, s, "CAM_20261117030821_0061_D.OSV")
 			f.Date = "2026-11-17"
 			f.DateSource = dateManual
 			switch mode {
@@ -361,7 +361,7 @@ func TestPublishFallbacks(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			if !strings.HasSuffix(dst, "CAM_20261117030821_0061_D.mp4") {
+			if !strings.HasSuffix(dst, "CAM_20261117030821_0061_D.OSV") {
 				t.Fatal(dst)
 			}
 			if mode == "hardlink" && !os.SameFile(before, after) {
@@ -431,7 +431,7 @@ func TestRecoverVerifiedTemporary(t *testing.T) {
 
 func TestRefreshRebuildsDerivedState(t *testing.T) {
 	s := service(t)
-	f := add(t, s, "CAM_20260825110015_0004_D.LRF")
+	f := add(t, s, "CAM_20260825110015_0004_D.OSV")
 	first := f.FirstSeen
 	f.Camera = ""
 	f.CameraSource = ""

@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -33,11 +32,6 @@ type FileValidator interface {
 // FileMover moves a file to a destination directory.
 type FileMover interface {
 	MoveFile(src, destDir string) error
-}
-
-// ProxyProcessor renames and moves a proxy file.
-type ProxyProcessor interface {
-	ProcessProxy(src, destDir string) error
 }
 
 // TrashDeleter deletes a trash file.
@@ -71,7 +65,6 @@ type Deps struct {
 	Classifier       FileClassifier
 	Validator        FileValidator
 	Mover            FileMover
-	Proxy            ProxyProcessor
 	Trash            TrashDeleter
 	Conflict         ConflictChecker
 	ErrorSink        ErrorSink
@@ -167,6 +160,9 @@ func (o *Orchestrator) triage(path string, logger *slog.Logger) (ft classifier.F
 	case classifier.Unknown: // card leftovers (logs, sidecars); media is always classified
 		logger.Info(logmsg.FileUnknownDeleting)
 		return ft, true, o.deps.Trash.DeleteTrash(path)
+	case classifier.Proxy: // low-resolution copies are never imported
+		logger.Info(logmsg.FileProxyDeleting)
+		return ft, true, o.deps.Trash.DeleteTrash(path)
 	case classifier.Trash:
 		logger.Info(logmsg.FileTrashDeleting)
 		return ft, true, o.deps.Trash.DeleteTrash(path)
@@ -205,11 +201,7 @@ func (o *Orchestrator) destination(path string, ft classifier.FileType, date tim
 	}
 	t.profile = profile
 	t.dir = filepath.Join(o.deps.MediaDir, t.group, profile.Folder(ft))
-	name := filepath.Base(path)
-	if ft == classifier.Proxy {
-		name = strings.TrimSuffix(name, filepath.Ext(name)) + ".mp4"
-	}
-	t.file = filepath.Join(t.dir, name)
+	t.file = filepath.Join(t.dir, filepath.Base(path))
 	if t.rel, err = filepath.Rel(o.deps.MediaDir, t.file); err != nil {
 		return t, err
 	}
@@ -236,10 +228,6 @@ func (o *Orchestrator) importFile(path string, ft classifier.FileType, t target,
 			result = errors.Join(result, catalog.Recover())
 		}
 	}()
-	if ft == classifier.Proxy {
-		logger.Info(logmsg.FileProxyProcessing, "dest", t.dir)
-		return importerr.Wrap(importerr.PublishRename, o.deps.Proxy.ProcessProxy(path, t.dir))
-	}
 	logger.Info(logmsg.FileMoving, "dest", t.dir)
 	return importerr.Wrap(importerr.CopyWrite, o.deps.Mover.MoveFile(path, t.dir))
 }

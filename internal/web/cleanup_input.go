@@ -83,14 +83,14 @@ func (s *Service) finalCleanup() error {
 			copy := *f
 			files[f.Path] = &copy
 		}
-		if f.Kind != "unknown" && f.Kind != "trash" && (f.Status != StatusDone || f.Error != "" || f.SonyIssue != "") {
+		if !auxiliary(f) && (f.Status != StatusDone || f.Error != "") {
 			return fail(fmt.Errorf("Limpeza aguardando importação de %s", f.Path))
 		}
 	}
 	for path, info := range inventory {
 		f := files[path]
 		obs := s.observations[path]
-		if f == nil || obs.Count < max(s.checks, 2) || info.Size() != f.Size || !info.ModTime().Equal(f.Modified) || (f.Kind != "unknown" && f.Kind != "trash") {
+		if f == nil || obs.Count < max(s.checks, 2) || info.Size() != f.Size || !info.ModTime().Equal(f.Modified) || !auxiliary(f) {
 			return fail(fmt.Errorf("Limpeza suspensa: arquivo novo, alterado ou pendente: %s", path))
 		}
 		if f.MetadataEdit != nil && f.MetadataEdit.Status != EditDone {
@@ -139,7 +139,7 @@ func (s *Service) finalCleanup() error {
 		return fail(verifyErr)
 	}
 	for _, f := range s.state.Files {
-		if f.Kind != "unknown" && f.Kind != "trash" && (f.Status != StatusDone || f.Error != "" || f.SonyIssue != "") {
+		if !auxiliary(f) && (f.Status != StatusDone || f.Error != "") {
 			return fail(fmt.Errorf("Limpeza suspensa: importação pendente de %s", f.Path))
 		}
 	}
@@ -202,10 +202,9 @@ func (s *Service) finalCleanup() error {
 	}
 	// A crash may occur after unlink but before saving that residue's status.
 	for _, f := range s.state.Files {
-		if f.Kind == "unknown" || f.Kind == "trash" {
-			if f.Status != StatusDone {
-				f.DoneAt = s.now()
-			}
+		// Proxies imported by older versions keep their published destination.
+		if auxiliary(f) && f.Status != StatusDone {
+			f.DoneAt = s.now()
 			f.Status, f.Destination, f.Error = StatusDone, deleteDestination, ""
 			f.ErrorDetails = nil
 			s.finishProgress(f)

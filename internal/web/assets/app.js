@@ -4,6 +4,7 @@ let state = {files: {}, options: {}}, selected = new Set(), descriptions = {}, m
 let selectionBoxes = [], importMode = "custom", defaultDescriptions = {};
 let filesLoaded = false, loadError = null, filesLoading = 0, loadRetryAt = 0, loadRetryDelay = 3000;
 const expandedDays = new Set();
+let auxiliaryExpanded = false;
 const previews = new Map();
 let previewQueue = [], previewActive = 0, dayMetadataSummaries = new Map();
 let dayProgressFrame = null;
@@ -21,9 +22,10 @@ function scheduleDayProgress() {
   if (dayProgressFrame !== null) return;
   dayProgressFrame = requestAnimationFrame(() => { dayProgressFrame = null; renderDayMetadata(); });
 }
-function hasPreview(file) { return ["photos", "videos", "proxy"].includes(file.kind); }
+const auxiliary = file => ["unknown", "trash", "proxy"].includes(file.kind);
+function hasPreview(file) { return ["photos", "videos"].includes(file.kind); }
 function previewKey(file) { return file.previewKey || `${file.id}:${file.modified}`; }
-function cameraLabel(file) {if (["unknown", "trash"].includes(file.kind)) return "Arquivo auxiliar"; return (!file.metadataRead || (!file.dateRead && ["photos","videos","proxy"].includes(file.kind))) ? (file.camera ? `${file.camera} · Verificando metadados…` : "Verificando metadados…") : file.camera || "Câmera não identificada";}
+function cameraLabel(file) {return (!file.metadataRead || (!file.dateRead && ["photos","videos"].includes(file.kind))) ? (file.camera ? `${file.camera} · Verificando metadados…` : "Verificando metadados…") : file.camera || "Câmera não identificada";}
 function previewFor(file) {
   const key = previewKey(file);
   if (previews.has(key)) {
@@ -90,7 +92,7 @@ function report(message, isError = true) {
   syncPage();
 }
 function invalidate() { ++planVersion; planned = null; $("review").hidden = true; $("custom-controls").hidden = false; }
-function eligible(file) { return !["unknown", "trash"].includes(file.kind) && ["pending", "error"].includes(file.status); }
+function eligible(file) { return !auxiliary(file) && ["pending", "error"].includes(file.status); }
 function chosenFiles() { return Object.values(state.files).filter(f => selected.has(f.id) && eligible(f)); }
 function chosenDays() { return [...new Set(chosenFiles().map(f => f.date))].sort(); }
 function syncSelection() {
@@ -102,6 +104,7 @@ function syncSelection() {
   }
   $("edit-date").disabled = !dateFiles().length;
   const count = chosenFiles().length;
+  $("open-delete").disabled = !count;
   $("selection-count").textContent = count ? `${count} arquivo${count === 1 ? "" : "s"} selecionado${count === 1 ? "" : "s"}` : "Nenhum arquivo selecionado";
 }
 function selectionBox(files, existing) {
@@ -147,7 +150,7 @@ async function load(initial = false) {
   render(); renderNotifications();
 }
 function render() {
-  const focusedToggle = document.activeElement?.matches(".day-toggle") ? document.activeElement.id : null;
+  const focusedToggle = document.activeElement?.matches(".day-toggle, #auxiliary-toggle") ? document.activeElement.id : null;
   const root = $("files"); root.replaceChildren(); selectionBoxes = [];
   const files = Object.values(state.files).filter(f => f.status !== "done").sort((a, b) => a.date.localeCompare(b.date) || a.path.localeCompare(b.path));
   for (const entry of previews.values()) { entry.nodes.clear(); entry.ids.clear(); }
@@ -155,7 +158,7 @@ function render() {
   for (const [key,entry] of previews) if (!previewKeys.has(key)) {if(entry.url)URL.revokeObjectURL(entry.url);previews.delete(key);}
   selectionBox(files.filter(f => f.kind !== "unknown"), $("select-all"));
   const days = {};
-  for (const file of files) (days[file.date] ??= []).push(file);
+  for (const file of files) if (!auxiliary(file)) (days[file.date] ??= []).push(file);
   for (const [day, list] of Object.entries(days)) {
     const article = el("article"), head = el("div", undefined, "day"), dayLabel = el("label");
     dayLabel.append(selectionBox(list), el("span", day));
@@ -191,11 +194,9 @@ function render() {
         label.append(selectionBox([file]), el("span", file.path)); card.append(label);
         if (file.sonyOriginal) card.append(el("small", `Original Sony: ${file.sonyOriginal}`));
         if (file.sonyXML) card.append(el("small", `Metadados Sony: ${file.sonyXML}`));
-        if (file.sonyIssue) card.append(el("p", file.sonyIssue, "error"));
-        if (["unknown", "trash"].includes(file.kind)) card.append(el("small", "Limpeza ao final de todas as importações, após conferência dos XMLs."));
         card.append(previewFor(file), el("small", `${formatSize(file.size)} · ${statuses[file.status] || file.status}`));
         const remaining = Math.max(0, Math.ceil((new Date(file.firstSeen).getTime() + 30 * 86400000 - Date.now()) / 86400000));
-        if (!["unknown", "trash"].includes(file.kind)) card.append(el("small", `${remaining} dias até importação padrão · ${file.cameraSource || "sem identificação"}`));
+        card.append(el("small", `${remaining} dias até importação padrão · ${file.cameraSource || "sem identificação"}`));
         if (file.conflict) card.append(el("p", "Câmeras divergentes na associação", "error"));
         if(file.status === "pending" && file.error) card.append(el("small",file.error));
         if(file.metadataEdit?.status === "queued" || file.metadataEdit?.status === "writing") card.append(el("small","Alterando data…"));
@@ -208,20 +209,37 @@ function render() {
     }
     root.append(article);
   }
+  const extras = files.filter(auxiliary).sort((a, b) => a.path.localeCompare(b.path));
+  if (extras.length) root.append(auxiliarySection(extras));
   dayMetadataSummaries.clear();
   renderDayMetadata();
   pumpPreviews();
   syncSelection(); syncPage();
   if (focusedToggle) $(focusedToggle)?.focus({preventScroll: true});
 }
+// Auxiliary files need no review, so they stay in one collapsed list.
+function auxiliarySection(files) {
+  const section = el("details", undefined, "auxiliary-files"), summary = el("summary", `Arquivos auxiliares (${files.length})`);
+  summary.id = "auxiliary-toggle";
+  section.open = auxiliaryExpanded;
+  section.ontoggle = () => { auxiliaryExpanded = section.open; };
+  const list = el("ul");
+  for (const file of files) {
+    const item = el("li", `${file.path} · ${formatSize(file.size)}`);
+    if (file.error) item.append(el("span", ` · ${file.error}`, "error"));
+    list.append(item);
+  }
+  section.append(summary, el("p", "Proxies, miniaturas e outros arquivos do cartão. Não são importados e saem na limpeza ao final de todas as importações.", "hint"), list);
+  return section;
+}
 function metadataComplete(file) {
-  return file.metadataRead && (file.dateRead || !["photos", "videos", "proxy"].includes(file.kind));
+  return file.metadataRead && (file.dateRead || !["photos", "videos"].includes(file.kind));
 }
 function renderDayMetadata(days) {
   if (days) dayMetadataSummaries = new Map(days.map(day => [day.date, day]));
   const grouped = new Map();
   for (const file of Object.values(state.files)) {
-    if (file.status === "done") continue;
+    if (file.status === "done" || auxiliary(file)) continue;
     if (!grouped.has(file.date)) grouped.set(file.date, []);
     grouped.get(file.date).push(file);
   }
@@ -279,7 +297,7 @@ function modalSummary() {
   const files = chosenFiles(), days = chosenDays();
   $("custom-summary").textContent = files.length ? `${files.length} arquivos · ${days.length} dia${days.length === 1 ? "" : "s"} · ${formatSize(files.reduce((sum, f) => sum + f.size, 0))}\n${days.join(", ")}` : "Selecione arquivos ou dias na página para configurar a importação.";
   $("custom-summary").hidden = false;
-  const residues = Object.values(state.files).filter(f => f.status !== "done" && ["unknown", "trash"].includes(f.kind)).length;
+  const residues = Object.values(state.files).filter(f => f.status !== "done" && auxiliary(f)).length;
   $("custom-summary").textContent += `\nAo terminar todas as importações, a entrada será limpa (${residues} arquivos auxiliares atuais). XMLs Sony serão conferidos antes da exclusão.`;
   $("custom-controls").disabled = !files.length;
   renderDescriptions();
@@ -346,7 +364,7 @@ $("merge-days").onchange = () => {
 };
 $("exact-days").onchange = invalidate;
 $("separate-cameras").onchange = invalidate;
-function dateFiles() { return chosenFiles().filter(f => ["photos", "videos", "proxy"].includes(f.kind)); }
+function dateFiles() { return chosenFiles().filter(f => ["photos", "videos"].includes(f.kind)); }
 let editorDateChanged = false, editorCameraChanged = false;
 $("date-input").oninput = () => { editorDateChanged = true; };
 $("camera-input").oninput = () => { editorCameraChanged = true; };
@@ -373,6 +391,36 @@ action("apply-date", async () => {
  finally { $("apply-date").disabled = false; }
 });
 $("date-dialog").addEventListener("close", () => $("edit-date").focus());
+let deletion = null;
+action("open-delete", async () => {
+ const ids = chosenFiles().map(f => f.id); if (!ids.length) return;
+ $("open-delete").disabled = true;
+ let review;
+ try { review = await api("delete", {ids}); }
+ finally { syncSelection(); }
+ const items = review.items, main = items.filter(i => !i.auxiliary), extra = items.length - main.length;
+ deletion = {ids, expected: Object.fromEntries(items.map(i => [i.id, i.version]))};
+ $("delete-summary").textContent = `${main.length} arquivo${main.length === 1 ? "" : "s"}${extra ? ` e ${extra} auxiliar${extra === 1 ? "" : "es"}` : ""} · ${formatSize(items.reduce((sum, i) => sum + i.size, 0))}`;
+ $("delete-list").replaceChildren(...items.map(i => el("li", `${i.path}${i.auxiliary ? " (auxiliar)" : ""}`)));
+ $("delete-error").textContent = ""; $("confirm-delete").disabled = false;
+ $("delete-dialog").showModal();
+});
+action("cancel-delete", () => $("delete-dialog").close());
+action("confirm-delete", async () => {
+ if (!deletion) return;
+ $("confirm-delete").disabled = true;
+ let result;
+ // The reviewed list is no longer valid after a refusal: only a new review can confirm.
+ try { result = await api("delete", deletion); }
+ catch (e) { $("delete-error").textContent = e.message; await load(); return; }
+ selected.clear(); invalidate(); syncSelection();
+ $("delete-dialog").close();
+ await load();
+ const count = result.deleted.length, done = `${count} arquivo${count === 1 ? " apagado" : "s apagados"}.`;
+ if (result.failed.length) report(`${done} Não foi possível apagar:\n${result.failed.map(f => `${f.path}: ${f.error}`).join("\n")}`);
+ else if (!loadError) report(done, false);
+});
+$("delete-dialog").addEventListener("close", () => { deletion = null; ($("open-delete").disabled ? $("select-all") : $("open-delete")).focus(); });
 function renderNotifications(){
  const notices=state.notifications||[], unread=notices.filter(n=>!n.read).length;
  $("unread-count").textContent=unread||"";$("notifications").setAttribute("aria-label",`Notificações, ${unread} não lidas`);

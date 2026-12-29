@@ -160,7 +160,7 @@ func (s *Service) refreshProgress() {
 	}
 	days := map[string]*MetadataDayProgress{}
 	for _, f := range s.state.Files {
-		if f.Status == StatusDone {
+		if f.Status == StatusDone || auxiliaryKind(f.Kind) {
 			continue
 		}
 		day := days[f.Date]

@@ -27,7 +27,6 @@ func TestRun_DebouncesEventsConcurrently(t *testing.T) {
 		Classifier:       classifierAdapter{},
 		Validator:        validatorAdapter{},
 		Mover:            moverAdapter{},
-		Proxy:            proxyAdapter{},
 		Trash:            trashAdapter{},
 		Conflict:         conflictAdapter{},
 		ErrorSink:        errsinkAdapter{},

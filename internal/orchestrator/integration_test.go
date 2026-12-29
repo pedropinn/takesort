@@ -34,7 +34,6 @@ func newIntegrationOrchestrator(watchDir, mediaDir, conflictDir, errorsDir strin
 		Classifier:       classifierAdapter{},
 		Validator:        validatorAdapter{},
 		Mover:            moverAdapter{},
-		Proxy:            proxyAdapter{},
 		Trash:            trashAdapter{},
 		Conflict:         conflictAdapter{},
 		ErrorSink:        errsinkAdapter{},
@@ -77,7 +76,7 @@ func TestIntegration_FullMP4Flow(t *testing.T) {
 	assert.NoFileExists(t, srcFile)
 }
 
-func TestIntegration_ProxyLRFFlow(t *testing.T) {
+func TestIntegration_ProxyLRFDeleted(t *testing.T) {
 	watchDir, mediaDir, conflictDir, errorsDir := setupDirs(t)
 	orch, fe := newIntegrationOrchestrator(watchDir, mediaDir, conflictDir, errorsDir)
 
@@ -98,8 +97,7 @@ func TestIntegration_ProxyLRFFlow(t *testing.T) {
 	err := orch.Run(ctx)
 	require.NoError(t, err)
 
-	destFile := filepath.Join(mediaDir, "2026", "2026-04-20", "proxy", "DJI_0001.mp4")
-	assert.FileExists(t, destFile)
+	assert.NoDirExists(t, filepath.Join(mediaDir, "2026"))
 	assert.NoFileExists(t, srcFile)
 }
 
@@ -286,7 +284,6 @@ func TestIntegration_MoveFailurePreservesOriginal(t *testing.T) {
 		Classifier:       classifierAdapter{},
 		Validator:        validatorAdapter{},
 		Mover:            failingMoverAdapter{},
-		Proxy:            proxyAdapter{},
 		Trash:            trashAdapter{},
 		Conflict:         conflictAdapter{},
 		ErrorSink:        errsinkAdapter{},

@@ -50,7 +50,7 @@ Module: `github.com/pinn/takesort`. Both binaries share config, layout catalog, 
 | `watcher` | fsnotify monitoring, ignores conflicts and `app/` |
 | `debounce` | Poll size + ctime until stable (handles SMB pre-allocation) |
 | `mover` | Exclusive publish (hard link, or verified copy+delete across devices) |
-| `proxy` / `trash` / `conflict` / `errsink` | Thin wrappers around `mover`/`os.Remove` used by the orchestrator |
+| `trash` / `conflict` / `errsink` | Thin wrappers around `mover`/`os.Remove` used by the orchestrator |
 | `cleanup` | Remove empty inbox subdirectories |
 | `safepath` | Symlink detection |
 | `fsutil` | Shared primitives: `SyncDir`, `HashFile`, `Within`/`WithinAny`, `Identity`, `RenameNoReplace` — use these instead of new copies |
@@ -62,16 +62,18 @@ Module: `github.com/pinn/takesort`. Both binaries share config, layout catalog, 
 
 **web state**: file and date-edit lifecycles are `web.Status` / `web.EditStatus` constants (`status.go`); never compare against bare strings. `history.go` forgets imported files after `TAKESORT_DONE_RETENTION`, except during an import or while `CleanupArmed` (inbox cleanup reads imported originals). `layout.Store` caches the parsed catalog in memory, keyed by the file's inode/size/mtime; always go through its methods.
 
+**web deletion**: `POST /api/delete` (`delete.go`) removes only reviewable inbox files and their companions, never imported ones. Without `expected` it returns the list to review; with it, the list must still match before anything is removed.
+
 ## no-web Pipeline (`orchestrator.ProcessFile`)
 
 1. Skip anything inside `{inbox}/app`
 2. **Reject symlinks** → `{inbox}/conflicts/errors/`
 3. **Validate** — zero-size or no-extension → errors dir
-4. **Classify** — Unknown and Trash → deleted
+4. **Classify** — Unknown, Proxy and Trash → deleted
 5. **Resolve date** — `capturedate.Resolve` (DJI/360 files use ModTime; others metadata, then filename, then ModTime)
 6. **Layout** — recover journal, preview/apply the day profile, compute destination
 7. **Conflict** — destination exists → `{inbox}/conflicts/`
-8. **Import** — journal (`BeginImport`), move (proxies renamed to `.mp4`), `RegisterVerified`
+8. **Import** — journal (`BeginImport`), move, `RegisterVerified`
 
 `orchestrator/queue.go` debounces every detected path concurrently and imports stable files one at a time. Orphans already in the inbox are processed on startup before new events. Empty inbox subdirectories are removed whenever the queue drains.
 
@@ -97,14 +99,14 @@ Derived: conflicts `{inbox}/conflicts`, errors `{inbox}/conflicts/errors`, previ
 | Extension | Type | Default folder (adaptive per day) |
 |-----------|------|-------------|
 | `.mp4`, `.osv`, `.mov`, `.m4v`, `.avi`, `.mkv`, `.mts`, `.m2ts`, `.mxf`, `.3gp`, `.insv`, `.360` | Video | `{date}/` |
-| `.lrf`, `.lrv`, Sony `M4ROOT/SUB/*.mp4` | Proxy | `{date}/proxy/` (renamed to `.mp4`) |
+| `.lrf`, `.lrv`, Sony `M4ROOT/SUB/*.mp4` | Proxy | Deleted, never imported (`layout` still reorganizes the ones older versions imported) |
 | `.jpg`, `.jpeg`, `.heic`, `.heif`, `.png`, `.tif`, `.tiff`, `.webp`, `.insp` | PhotoJPEG | `{date}/` |
 | `.dng`, `.arw`, `.cr2`, `.cr3`, `.nef`, `.raf`, `.orf`, `.rw2`, `.pef`, `.srw`, `.gpr` | PhotoRAW | `{date}/raw/` |
 | `.wav` | Audio | `{date}/` |
 | `.thm`, `.srt`, Sony `M4ROOT/THMBNL/*` | Trash | Deleted |
 | other | Unknown | Deleted (no-web) / listed, never auto-imported, removed by the web inbox cleanup |
 
-Classification is case-insensitive. Unknown files are deleted, so every photo/video format must be in `classifier.extMap`. Dates are read from metadata for all media (`capturedate.Eligible`); manual dates are written only to `capturedate.Writable` formats. Both modes classify with `classifier.ClassifyInput`, which also recognizes Sony card paths. When a day mixes types, `layout` may move existing files into subfolders; see `layout.Profile.Folder`.
+In web mode, proxy, trash and unknown files are auxiliary (`auxiliary` in `web/sony.go`): listed in one collapsed section, not selectable, and removed by the final inbox cleanup; until then proxies feed the video previews. Classification is case-insensitive. Unknown files are deleted, so every photo/video format must be in `classifier.extMap`. Dates are read from metadata for all media (`capturedate.Eligible`); manual dates are written only to `capturedate.Writable` formats. Both modes classify with `classifier.ClassifyInput`, which also recognizes Sony card paths. When a day mixes types, `layout` may move existing files into subfolders; see `layout.Profile.Folder`.
 
 ## Key Patterns
 
