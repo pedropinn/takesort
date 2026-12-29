@@ -106,7 +106,7 @@ Derived: conflicts `{inbox}/conflicts`, errors `{inbox}/conflicts/errors`, previ
 | `.thm`, `.srt`, Sony `M4ROOT/THMBNL/*` | Trash | Deleted |
 | other | Unknown | Deleted (no-web) / listed, never auto-imported, removed by the web inbox cleanup |
 
-In web mode, proxy, trash and unknown files are auxiliary (`auxiliary` in `web/sony.go`): listed, not selectable, and removed by the final inbox cleanup; until then proxies feed the video previews. Classification is case-insensitive. Unknown files are deleted, so every photo/video format must be in `classifier.extMap`. Dates are read from metadata for all media (`capturedate.Eligible`); manual dates are written only to `capturedate.Writable` formats. Both modes classify with `classifier.ClassifyInput`, which also recognizes Sony card paths. When a day mixes types, `layout` may move existing files into subfolders; see `layout.Profile.Folder`.
+In web mode, proxy, trash and unknown files are auxiliary (`auxiliary` in `web/sony.go`): listed in one collapsed section, not selectable, and removed by the final inbox cleanup; until then proxies feed the video previews. Classification is case-insensitive. Unknown files are deleted, so every photo/video format must be in `classifier.extMap`. Dates are read from metadata for all media (`capturedate.Eligible`); manual dates are written only to `capturedate.Writable` formats. Both modes classify with `classifier.ClassifyInput`, which also recognizes Sony card paths. When a day mixes types, `layout` may move existing files into subfolders; see `layout.Profile.Folder`.
 
 ## Key Patterns
 

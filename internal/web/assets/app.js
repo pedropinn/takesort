@@ -4,6 +4,7 @@ let state = {files: {}, options: {}}, selected = new Set(), descriptions = {}, m
 let selectionBoxes = [], importMode = "custom", defaultDescriptions = {};
 let filesLoaded = false, loadError = null, filesLoading = 0, loadRetryAt = 0, loadRetryDelay = 3000;
 const expandedDays = new Set();
+let auxiliaryExpanded = false;
 const previews = new Map();
 let previewQueue = [], previewActive = 0, dayMetadataSummaries = new Map();
 let dayProgressFrame = null;
@@ -22,9 +23,9 @@ function scheduleDayProgress() {
   dayProgressFrame = requestAnimationFrame(() => { dayProgressFrame = null; renderDayMetadata(); });
 }
 const auxiliary = file => ["unknown", "trash", "proxy"].includes(file.kind);
-function hasPreview(file) { return ["photos", "videos", "proxy"].includes(file.kind); }
+function hasPreview(file) { return ["photos", "videos"].includes(file.kind); }
 function previewKey(file) { return file.previewKey || `${file.id}:${file.modified}`; }
-function cameraLabel(file) {if (auxiliary(file)) return "Arquivo auxiliar"; return (!file.metadataRead || (!file.dateRead && ["photos","videos"].includes(file.kind))) ? (file.camera ? `${file.camera} · Verificando metadados…` : "Verificando metadados…") : file.camera || "Câmera não identificada";}
+function cameraLabel(file) {return (!file.metadataRead || (!file.dateRead && ["photos","videos"].includes(file.kind))) ? (file.camera ? `${file.camera} · Verificando metadados…` : "Verificando metadados…") : file.camera || "Câmera não identificada";}
 function previewFor(file) {
   const key = previewKey(file);
   if (previews.has(key)) {
@@ -149,7 +150,7 @@ async function load(initial = false) {
   render(); renderNotifications();
 }
 function render() {
-  const focusedToggle = document.activeElement?.matches(".day-toggle") ? document.activeElement.id : null;
+  const focusedToggle = document.activeElement?.matches(".day-toggle, #auxiliary-toggle") ? document.activeElement.id : null;
   const root = $("files"); root.replaceChildren(); selectionBoxes = [];
   const files = Object.values(state.files).filter(f => f.status !== "done").sort((a, b) => a.date.localeCompare(b.date) || a.path.localeCompare(b.path));
   for (const entry of previews.values()) { entry.nodes.clear(); entry.ids.clear(); }
@@ -157,7 +158,7 @@ function render() {
   for (const [key,entry] of previews) if (!previewKeys.has(key)) {if(entry.url)URL.revokeObjectURL(entry.url);previews.delete(key);}
   selectionBox(files.filter(f => f.kind !== "unknown"), $("select-all"));
   const days = {};
-  for (const file of files) (days[file.date] ??= []).push(file);
+  for (const file of files) if (!auxiliary(file)) (days[file.date] ??= []).push(file);
   for (const [day, list] of Object.entries(days)) {
     const article = el("article"), head = el("div", undefined, "day"), dayLabel = el("label");
     dayLabel.append(selectionBox(list), el("span", day));
@@ -193,10 +194,9 @@ function render() {
         label.append(selectionBox([file]), el("span", file.path)); card.append(label);
         if (file.sonyOriginal) card.append(el("small", `Original Sony: ${file.sonyOriginal}`));
         if (file.sonyXML) card.append(el("small", `Metadados Sony: ${file.sonyXML}`));
-        if (auxiliary(file)) card.append(el("small", "Limpeza ao final de todas as importações, após conferência dos XMLs."));
         card.append(previewFor(file), el("small", `${formatSize(file.size)} · ${statuses[file.status] || file.status}`));
         const remaining = Math.max(0, Math.ceil((new Date(file.firstSeen).getTime() + 30 * 86400000 - Date.now()) / 86400000));
-        if (!auxiliary(file)) card.append(el("small", `${remaining} dias até importação padrão · ${file.cameraSource || "sem identificação"}`));
+        card.append(el("small", `${remaining} dias até importação padrão · ${file.cameraSource || "sem identificação"}`));
         if (file.conflict) card.append(el("p", "Câmeras divergentes na associação", "error"));
         if(file.status === "pending" && file.error) card.append(el("small",file.error));
         if(file.metadataEdit?.status === "queued" || file.metadataEdit?.status === "writing") card.append(el("small","Alterando data…"));
@@ -209,11 +209,28 @@ function render() {
     }
     root.append(article);
   }
+  const extras = files.filter(auxiliary).sort((a, b) => a.path.localeCompare(b.path));
+  if (extras.length) root.append(auxiliarySection(extras));
   dayMetadataSummaries.clear();
   renderDayMetadata();
   pumpPreviews();
   syncSelection(); syncPage();
   if (focusedToggle) $(focusedToggle)?.focus({preventScroll: true});
+}
+// Auxiliary files need no review, so they stay in one collapsed list.
+function auxiliarySection(files) {
+  const section = el("details", undefined, "auxiliary-files"), summary = el("summary", `Arquivos auxiliares (${files.length})`);
+  summary.id = "auxiliary-toggle";
+  section.open = auxiliaryExpanded;
+  section.ontoggle = () => { auxiliaryExpanded = section.open; };
+  const list = el("ul");
+  for (const file of files) {
+    const item = el("li", `${file.path} · ${formatSize(file.size)}`);
+    if (file.error) item.append(el("span", ` · ${file.error}`, "error"));
+    list.append(item);
+  }
+  section.append(summary, el("p", "Proxies, miniaturas e outros arquivos do cartão. Não são importados e saem na limpeza ao final de todas as importações.", "hint"), list);
+  return section;
 }
 function metadataComplete(file) {
   return file.metadataRead && (file.dateRead || !["photos", "videos"].includes(file.kind));
@@ -222,7 +239,7 @@ function renderDayMetadata(days) {
   if (days) dayMetadataSummaries = new Map(days.map(day => [day.date, day]));
   const grouped = new Map();
   for (const file of Object.values(state.files)) {
-    if (file.status === "done") continue;
+    if (file.status === "done" || auxiliary(file)) continue;
     if (!grouped.has(file.date)) grouped.set(file.date, []);
     grouped.get(file.date).push(file);
   }

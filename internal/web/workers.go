@@ -92,7 +92,7 @@ func (s *Service) previewWorker(ctx context.Context) {
 			}
 		}
 		for _, f := range s.state.Files {
-			if (f.Status == StatusPending || f.Status == StatusError) && (f.Kind == "photos" || f.Kind == "videos" || f.Kind == "proxy") && seen[f.ID] != previewKey(f) {
+			if (f.Status == StatusPending || f.Status == StatusError) && (f.Kind == "photos" || f.Kind == "videos") && seen[f.ID] != previewKey(f) {
 				files = append(files, *f)
 			}
 		}
