@@ -62,6 +62,8 @@ Module: `github.com/pinn/takesort`. Both binaries share config, layout catalog, 
 
 **web state**: file and date-edit lifecycles are `web.Status` / `web.EditStatus` constants (`status.go`); never compare against bare strings. `history.go` forgets imported files after `TAKESORT_DONE_RETENTION`, except during an import or while `CleanupArmed` (inbox cleanup reads imported originals). `layout.Store` caches the parsed catalog in memory, keyed by the file's inode/size/mtime; always go through its methods.
 
+**web deletion**: `POST /api/delete` (`delete.go`) removes only reviewable inbox files and their companions, never imported ones. Without `expected` it returns the list to review; with it, the list must still match before anything is removed.
+
 ## no-web Pipeline (`orchestrator.ProcessFile`)
 
 1. Skip anything inside `{inbox}/app`

@@ -46,6 +46,7 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("GET /api/files", s.handleFiles)
 	mux.HandleFunc("POST /api/refresh", s.handleRefresh)
 	mux.HandleFunc("POST /api/update", s.handleUpdate)
+	mux.HandleFunc("POST /api/delete", s.handleDelete)
 	mux.HandleFunc("POST /api/plan", s.planHandler(false))
 	mux.HandleFunc("POST /api/import", s.planHandler(true))
 	mux.HandleFunc("GET /api/preview/{id}", s.preview)

@@ -103,6 +103,7 @@ function syncSelection() {
   }
   $("edit-date").disabled = !dateFiles().length;
   const count = chosenFiles().length;
+  $("open-delete").disabled = !count;
   $("selection-count").textContent = count ? `${count} arquivo${count === 1 ? "" : "s"} selecionado${count === 1 ? "" : "s"}` : "Nenhum arquivo selecionado";
 }
 function selectionBox(files, existing) {
@@ -373,6 +374,36 @@ action("apply-date", async () => {
  finally { $("apply-date").disabled = false; }
 });
 $("date-dialog").addEventListener("close", () => $("edit-date").focus());
+let deletion = null;
+action("open-delete", async () => {
+ const ids = chosenFiles().map(f => f.id); if (!ids.length) return;
+ $("open-delete").disabled = true;
+ let review;
+ try { review = await api("delete", {ids}); }
+ finally { syncSelection(); }
+ const items = review.items, main = items.filter(i => !i.auxiliary), extra = items.length - main.length;
+ deletion = {ids, expected: Object.fromEntries(items.map(i => [i.id, i.version]))};
+ $("delete-summary").textContent = `${main.length} arquivo${main.length === 1 ? "" : "s"}${extra ? ` e ${extra} auxiliar${extra === 1 ? "" : "es"}` : ""} · ${formatSize(items.reduce((sum, i) => sum + i.size, 0))}`;
+ $("delete-list").replaceChildren(...items.map(i => el("li", `${i.path}${i.auxiliary ? " (auxiliar)" : ""}`)));
+ $("delete-error").textContent = ""; $("confirm-delete").disabled = false;
+ $("delete-dialog").showModal();
+});
+action("cancel-delete", () => $("delete-dialog").close());
+action("confirm-delete", async () => {
+ if (!deletion) return;
+ $("confirm-delete").disabled = true;
+ let result;
+ // The reviewed list is no longer valid after a refusal: only a new review can confirm.
+ try { result = await api("delete", deletion); }
+ catch (e) { $("delete-error").textContent = e.message; await load(); return; }
+ selected.clear(); invalidate(); syncSelection();
+ $("delete-dialog").close();
+ await load();
+ const count = result.deleted.length, done = `${count} arquivo${count === 1 ? " apagado" : "s apagados"}.`;
+ if (result.failed.length) report(`${done} Não foi possível apagar:\n${result.failed.map(f => `${f.path}: ${f.error}`).join("\n")}`);
+ else if (!loadError) report(done, false);
+});
+$("delete-dialog").addEventListener("close", () => { deletion = null; ($("open-delete").disabled ? $("select-all") : $("open-delete")).focus(); });
 function renderNotifications(){
  const notices=state.notifications||[], unread=notices.filter(n=>!n.read).length;
  $("unread-count").textContent=unread||"";$("notifications").setAttribute("aria-label",`Notificações, ${unread} não lidas`);
