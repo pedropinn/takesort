@@ -9,6 +9,21 @@ import (
 	"github.com/pinn/takesort/internal/classifier"
 )
 
+// auxiliary reports files that are never imported: they stay in the inbox to
+// support the originals (previews, Sony sidecars) and leave with the final
+// cleanup. A proxy whose import began in an older version keeps blocking the
+// cleanup until that move is settled.
+func auxiliary(f *File) bool {
+	if f.Kind == "proxy" {
+		return f.Status != StatusMoving && !f.needsRecovery()
+	}
+	return auxiliaryKind(f.Kind)
+}
+
+func auxiliaryKind(kind string) bool {
+	return kind == "unknown" || kind == "trash" || kind == "proxy"
+}
+
 func effectiveKind(f *File) classifier.FileType {
 	switch f.Kind {
 	case "proxy":
@@ -51,12 +66,6 @@ func (s *Service) associateSony() {
 		}
 		if previous == nil || previous.Status == StatusDone || f.Status != StatusDone {
 			byPath[key] = f
-		}
-		if f.Status != StatusDone && f.Status != StatusQueued && f.Status != StatusMoving {
-			f.SonyIssue = ""
-			if f.Kind == "proxy" && sonyRoot(f.Path) != "" {
-				f.SonyIssue = "Proxy Sony sem associação comprovada no MEDIAPRO.XML"
-			}
 		}
 	}
 	for _, manifest := range s.state.Files {
@@ -128,21 +137,11 @@ func (s *Service) associateSony() {
 					}
 				}
 			}
-			if m.Proxy.URI == "" {
-				continue
-			}
 			proxy := resolve(m.Proxy.URI)
-			if proxy == nil {
-				if original.Status != StatusDone {
-					original.SonyIssue = "Proxy Sony referenciado ainda não está disponível"
-				}
-				continue
-			}
-			if owners[proxy.ID] != 1 || proxy.Kind != "proxy" {
+			if proxy == nil || owners[proxy.ID] != 1 || proxy.Kind != "proxy" {
 				continue
 			}
 			proxy.SonyOriginal = original.Path
-			proxy.SonyIssue = ""
 			if !original.Detached && !proxy.Detached && (original.Association == "" || original.Association == "sony:"+original.Path) && (proxy.Association == "" || proxy.Association == "sony:"+original.Path) {
 				original.Association = "sony:" + original.Path
 				proxy.Association = original.Association

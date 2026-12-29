@@ -150,19 +150,23 @@ func (s *Service) observe(path, rel string, st os.FileInfo, old *File) {
 		if obs.Count >= s.checks && st.Size() > 0 && (old.Status == StatusUnstable || old.Status == StatusMissing) {
 			old.Status = StatusPending
 		}
-		if old.Kind == "unknown" || old.Kind == "trash" {
+		if auxiliaryKind(old.Kind) {
+			// Edits that failed before proxies became auxiliary no longer matter.
+			if old.Kind == "proxy" {
+				old.MetadataEdit = nil
+			}
 			old.MetadataRead, old.DateRead = true, true
 			old.MetadataErrors = nil
 		}
 		refreshDate(old)
 		return
 	}
-	if obs.Count < s.checks || (st.Size() == 0 && kind(path) != "unknown" && kind(path) != "trash") {
+	if obs.Count < s.checks || (st.Size() == 0 && !auxiliaryKind(kind(path))) {
 		return
 	}
 	date, source := automaticDate(rel, st.ModTime())
 	f := &File{ID: newID(), Path: rel, Size: st.Size(), Modified: st.ModTime(), FirstSeen: s.now(), Date: date, DateSource: source, Kind: kind(path), Status: StatusPending}
-	if f.Kind == "unknown" || f.Kind == "trash" {
+	if auxiliaryKind(f.Kind) {
 		f.MetadataRead, f.DateRead = true, true
 	}
 	s.enrollMetadata(f)
@@ -216,10 +220,12 @@ func (s *Service) identify() {
 		f.Camera = ""
 		f.CameraSource = ""
 		f.Conflict = false
-		if f.Manual != "" {
+		// Proxies only inherit the camera; they never decide or dispute it.
+		own := f.Kind != "proxy"
+		if own && f.Manual != "" {
 			f.Camera = f.Manual
 			f.CameraSource = "manual"
-		} else if f.Model != "" {
+		} else if own && f.Model != "" {
 			f.Camera = cameraName(f.Path, f.Model)
 			f.CameraSource = "metadados"
 		}

@@ -13,9 +13,9 @@ import (
 	"github.com/pinn/takesort/internal/cleanup"
 	"github.com/pinn/takesort/internal/conflict"
 	"github.com/pinn/takesort/internal/errsink"
+	"github.com/pinn/takesort/internal/layout"
 	"github.com/pinn/takesort/internal/mover"
 	"github.com/pinn/takesort/internal/orchestrator"
-	"github.com/pinn/takesort/internal/proxy"
 	"github.com/pinn/takesort/internal/trash"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -39,12 +39,6 @@ type moverAdapter struct{}
 
 func (moverAdapter) MoveFile(src, destDir string) error {
 	return mover.MoveFile(src, destDir)
-}
-
-type proxyAdapter struct{}
-
-func (proxyAdapter) ProcessProxy(src, destDir string) error {
-	return proxy.ProcessProxy(src, destDir)
 }
 
 type trashAdapter struct{}
@@ -90,7 +84,6 @@ func newTestOrchestrator(mediaDir, watchDir, conflictDir, errorsDir string) *orc
 		Classifier:       classifierAdapter{},
 		Validator:        validatorAdapter{},
 		Mover:            moverAdapter{},
-		Proxy:            proxyAdapter{},
 		Trash:            trashAdapter{},
 		Conflict:         conflictAdapter{},
 		ErrorSink:        errsinkAdapter{},
@@ -129,7 +122,7 @@ func TestProcessFile_MP4ClassifiedAndMovedToDateFolder(t *testing.T) {
 	assert.NoFileExists(t, srcFile)
 }
 
-func TestProcessFile_LRFRenamedAndMovedToProxy(t *testing.T) {
+func TestProcessFile_LRFDeleted(t *testing.T) {
 	tmpDir := t.TempDir()
 	watchDir := filepath.Join(tmpDir, "temp")
 	mediaDir := filepath.Join(tmpDir, "media")
@@ -147,7 +140,7 @@ func TestProcessFile_LRFRenamedAndMovedToProxy(t *testing.T) {
 	err := orch.ProcessFile(srcFile)
 
 	require.NoError(t, err)
-	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-03-15", "proxy", "DJI_0001.mp4"))
+	assert.NoDirExists(t, mediaDir)
 	assert.NoFileExists(t, srcFile)
 }
 
@@ -303,34 +296,10 @@ func TestProcessFile_NonDJIFileFallsBackToModTime(t *testing.T) {
 	assert.NoFileExists(t, srcFile)
 }
 
-func TestProcessFile_DJIProxyFileRoutedByModtime(t *testing.T) {
-	tmpDir := t.TempDir()
-	watchDir := filepath.Join(tmpDir, "temp")
-	mediaDir := filepath.Join(tmpDir, "media")
-	conflictDir := filepath.Join(tmpDir, "temp", "conflicts")
-	errorsDir := filepath.Join(tmpDir, "temp", "conflicts", "errors")
-	require.NoError(t, os.MkdirAll(watchDir, 0o755))
-
-	srcFile := filepath.Join(watchDir, "DJI_20260218094732_0004_D.LRF")
-	require.NoError(t, os.WriteFile(srcFile, []byte("proxy data"), 0o644))
-
-	// Set ModTime to a different date than the filename date
-	modTime := time.Date(2026, 3, 22, 10, 0, 0, 0, time.UTC)
-	require.NoError(t, os.Chtimes(srcFile, modTime, modTime))
-
-	orch := newTestOrchestrator(mediaDir, watchDir, conflictDir, errorsDir)
-	err := orch.ProcessFile(srcFile)
-
-	require.NoError(t, err)
-	assert.FileExists(t, filepath.Join(mediaDir, "2026", "2026-03-22", "proxy", "DJI_20260218094732_0004_D.mp4"))
-	assert.NoFileExists(t, srcFile)
-}
-
 func TestCAMFormatsUseModtimeInAutomaticMode(t *testing.T) {
 	for _, c := range []struct{ name, dest string }{
 		{"CAM_20261119105342_0077_D.OSV", "CAM_20261119105342_0077_D.OSV"},
 		{"CAM_20261119105342_0077_D.WAV", "CAM_20261119105342_0077_D.WAV"},
-		{"CAM_20261119105342_0077_D.LRF", "proxy/CAM_20261119105342_0077_D.mp4"},
 		{"CAM_20261119105342_0077_D.JPG", "CAM_20261119105342_0077_D.JPG"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -352,7 +321,7 @@ func TestCAMFormatsUseModtimeInAutomaticMode(t *testing.T) {
 	}
 }
 
-func TestSuccessiveImportsKeepProxyKindAcrossRestarts(t *testing.T) {
+func TestImportsReorganizeProxiesFromOlderVersions(t *testing.T) {
 	root := t.TempDir()
 	watch := filepath.Join(root, "in")
 	media := filepath.Join(root, "media")
@@ -363,16 +332,18 @@ func TestSuccessiveImportsKeepProxyKindAcrossRestarts(t *testing.T) {
 		src := filepath.Join(watch, name)
 		require.NoError(t, os.WriteFile(src, []byte("content:"+name), 0640))
 		require.NoError(t, os.Chtimes(src, day, day))
-		// A new instance must use the persisted catalog, including the original proxy type.
 		orch := newTestOrchestrator(media, watch, filepath.Join(watch, "conflicts"), filepath.Join(watch, "errors"))
 		require.NoError(t, orch.ProcessFile(src))
 	}
 	importFile("sound.WAV")
 	group := filepath.Join(media, "2026", "2026-01-01")
 	assert.FileExists(t, filepath.Join(group, "sound.WAV"))
-	importFile("clip.LRF")
-	assert.FileExists(t, filepath.Join(group, "audio", "sound.WAV"))
-	assert.FileExists(t, filepath.Join(group, "proxy", "clip.mp4"))
+	// Older versions published proxies and recorded their kind in the catalog.
+	old := filepath.Join("2026", "2026-01-01", "proxy", "clip.mp4")
+	require.NoError(t, os.MkdirAll(filepath.Join(group, "proxy"), 0750))
+	require.NoError(t, os.WriteFile(filepath.Join(media, old), []byte("proxy"), 0640))
+	store := layout.New(media, watch, filepath.Join(watch, "app", "state"))
+	require.NoError(t, store.Register(layout.Entry{ID: "auto:" + old, Group: filepath.Join("2026", "2026-01-01"), Path: old, Kind: classifier.Proxy}))
 	importFile("p.JPG")
 	assert.FileExists(t, filepath.Join(group, "videos", "proxy", "clip.mp4"))
 	assert.NoFileExists(t, filepath.Join(group, "proxy", "clip.mp4"))
@@ -415,6 +386,7 @@ func TestProcessFile_SonyCardProxyAndThumbnail(t *testing.T) {
 	require.NoError(t, orch.ProcessFile(proxyFile))
 	require.NoError(t, orch.ProcessFile(thumb))
 
-	assert.FileExists(t, filepath.Join(media, "2026", "2026-06-07", "proxy", "C0001S03.mp4"))
+	assert.NoDirExists(t, media)
+	assert.NoFileExists(t, proxyFile)
 	assert.NoFileExists(t, thumb)
 }

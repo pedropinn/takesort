@@ -85,9 +85,6 @@ func (s *Service) plan(o Options) ([]PlanItem, error) {
 			p.Error = "formato desconhecido: preservado para revisão"
 			p.ErrorDetails = importerr.Details(importerr.New(importerr.UnsupportedFormat, p.Error))
 		}
-		if f.SonyIssue != "" {
-			p.Error = f.SonyIssue
-		}
 		date := f.Date
 		if v := o.Dates[id]; v != "" {
 			date = v
@@ -96,7 +93,7 @@ func (s *Service) plan(o Options) ([]PlanItem, error) {
 		if e != nil {
 			return nil, importerr.New(importerr.InvalidDate, "data inválida")
 		}
-		if f.Kind == "trash" {
+		if f.Kind == "trash" || f.Kind == "proxy" {
 			p.Action = "delete"
 		} else if f.Kind != "unknown" {
 			dir := ""
@@ -128,16 +125,8 @@ func (s *Service) plan(o Options) ([]PlanItem, error) {
 					dir = filepath.Join(dir, camera)
 				}
 			}
-			name := filepath.Base(f.Path)
-			if f.Kind == "proxy" {
-				name = strings.TrimSuffix(name, filepath.Ext(name)) + ".mp4"
-				if f.SonyOriginal != "" {
-					base := filepath.Base(f.SonyOriginal)
-					name = strings.TrimSuffix(base, filepath.Ext(base)) + "_proxy.mp4"
-				}
-			}
 			p.Group = dir
-			p.Destination = filepath.Join(dir, name)
+			p.Destination = filepath.Join(dir, filepath.Base(f.Path))
 		}
 		result = append(result, p)
 	}
@@ -467,7 +456,7 @@ func (s *Service) work() error {
 	}
 	ids := []string{}
 	for _, f := range s.state.Files {
-		if !f.ReviewRequired && (f.MetadataEdit == nil || f.MetadataEdit.Status != EditError) && (!capturedate.Eligible(f.Path) || f.DateRead) && f.Status == StatusPending && f.Kind != "unknown" && f.Kind != "trash" && !f.Conflict && !s.now().Before(f.FirstSeen.Add(30*24*time.Hour)) {
+		if !f.ReviewRequired && (f.MetadataEdit == nil || f.MetadataEdit.Status != EditError) && (!capturedate.Eligible(f.Path) || f.DateRead) && f.Status == StatusPending && !auxiliaryKind(f.Kind) && !f.Conflict && !s.now().Before(f.FirstSeen.Add(30*24*time.Hour)) {
 			ids = append(ids, f.ID)
 		}
 	}

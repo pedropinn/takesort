@@ -18,7 +18,6 @@ import (
 	"github.com/pinn/takesort/internal/logmsg"
 	"github.com/pinn/takesort/internal/mover"
 	"github.com/pinn/takesort/internal/orchestrator"
-	"github.com/pinn/takesort/internal/proxy"
 	"github.com/pinn/takesort/internal/trash"
 	"github.com/pinn/takesort/internal/watcher"
 )
@@ -43,12 +42,6 @@ type moverAdapter struct{}
 
 func (moverAdapter) MoveFile(src, destDir string) error {
 	return mover.MoveFile(src, destDir)
-}
-
-type proxyAdapter struct{}
-
-func (proxyAdapter) ProcessProxy(src, destDir string) error {
-	return proxy.ProcessProxy(src, destDir)
 }
 
 type trashAdapter struct{}
@@ -114,7 +107,6 @@ func main() {
 		Classifier:       classifierAdapter{},
 		Validator:        validatorAdapter{},
 		Mover:            moverAdapter{},
-		Proxy:            proxyAdapter{},
 		Trash:            trashAdapter{},
 		Conflict:         conflictAdapter{},
 		ErrorSink:        errsinkAdapter{},

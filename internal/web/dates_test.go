@@ -14,7 +14,7 @@ import (
 func TestCAMDatesStayConsistentAcrossFormats(t *testing.T) {
 	s := service(t)
 	ids := []string{}
-	for i, ext := range []string{"WAV", "OSV", "LRF", "JPG"} {
+	for i, ext := range []string{"WAV", "OSV", "DNG", "JPG"} {
 		name := "CAM_20261119105342_0077_D." + ext
 		f := add(t, s, name)
 		other := time.Date(2026, 11, 25+i, 0, 30, 0, 0, time.UTC)

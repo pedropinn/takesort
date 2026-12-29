@@ -25,7 +25,6 @@ import (
 
 type File struct {
 	SonyXML            string             `json:"sonyXML,omitempty"`
-	SonyIssue          string             `json:"sonyIssue,omitempty"`
 	SonyOriginal       string             `json:"sonyOriginal,omitempty"`
 	ReviewRequired     bool               `json:"reviewRequired,omitempty"`
 	ConfirmedDate      string             `json:"confirmedDate,omitempty"`
@@ -261,8 +260,15 @@ func (s *Service) loadState() (bool, error) {
 // resumeState re-queues manual date edits from older records, re-enrolls
 // pending metadata reads and restores the progress of interrupted imports.
 func (s *Service) resumeState() {
-	for _, f := range s.state.Files {
-		if f.DateSource == dateManual && f.MetadataEdit == nil && capturedate.Writable(f.Path) && (f.Status == StatusPending || f.Status == StatusError || f.Status == StatusQueued) {
+	for id, f := range s.state.Files {
+		// Older versions imported proxies; release the ones still waiting.
+		if f.Kind == "proxy" && f.Status == StatusQueued {
+			f.Status, f.Destination = StatusPending, ""
+			if s.state.ImportSession != nil {
+				delete(s.state.ImportSession.Entries, id)
+			}
+		}
+		if f.Kind != "proxy" && f.DateSource == dateManual && f.MetadataEdit == nil && capturedate.Writable(f.Path) && (f.Status == StatusPending || f.Status == StatusError || f.Status == StatusQueued) {
 			target := f.CaptureTime
 			if target.IsZero() {
 				target = capturedate.Manual(f.Date, f.Modified.In(capturedate.Location()), f.Path)

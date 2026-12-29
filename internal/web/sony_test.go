@@ -64,7 +64,7 @@ func importMedia(t *testing.T, s *Service) {
 	t.Helper()
 	ids := []string{}
 	for _, f := range s.state.Files {
-		if f.Kind != "unknown" && f.Kind != "trash" && f.Status != "done" {
+		if !auxiliaryKind(f.Kind) && f.Status != "done" {
 			f.Date = "2026-12-16"
 			f.DateRead = true
 			f.MetadataRead = true
@@ -137,10 +137,8 @@ func TestSonyFullCardCleanup(t *testing.T) {
 			t.Fatal("residue", e.Name())
 		}
 	}
-	for i := 1; i <= 19; i++ {
-		if _, err := os.Stat(filepath.Join(s.media, "2026/2026-12-16/videos/proxy", fmt.Sprintf("C%04d_proxy.mp4", i))); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := os.Stat(filepath.Join(s.media, "2026/2026-12-16/videos/proxy")); !os.IsNotExist(err) {
+		t.Fatal("proxies imported", err)
 	}
 }
 func TestSonyCleanupGuardsAndRestart(t *testing.T) {
@@ -214,18 +212,15 @@ func TestSonyCardsAndOrphans(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustScan(t, s)
-	if a.SonyIssue == "" {
-		t.Fatal("orphan not blocked")
-	}
-	plan, err := s.plan(Options{IDs: []string{a.ID}})
-	if err != nil || plan[0].Error == "" {
-		t.Fatal(plan, err)
-	}
 	dji := add(t, s, "clip.LRF")
-	dji.Date = "2026-12-16"
-	plan, err = s.plan(Options{IDs: []string{dji.ID}})
-	if err != nil || !strings.HasSuffix(plan[0].Destination, "proxy/clip.mp4") {
-		t.Fatal(plan, err)
+	plan, err := s.plan(Options{IDs: []string{a.ID, dji.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range plan {
+		if p.Action != "delete" || p.Error != "" || p.Destination != "" {
+			t.Fatal("proxy planned as import", p)
+		}
 	}
 }
 
@@ -240,7 +235,7 @@ func TestSonyConfirmationAndFinalCleanup(t *testing.T) {
 	sonyCard(t, s, "card", 1)
 	ids := []string{}
 	for _, f := range s.state.Files {
-		if f.Kind != "unknown" && f.Kind != "trash" {
+		if !auxiliaryKind(f.Kind) {
 			f.DateRead = true
 			f.MetadataRead = true
 			ids = append(ids, f.ID)
@@ -316,49 +311,31 @@ func TestSonyCleanupDetectsArrivalDuringVerification(t *testing.T) {
 		t.Fatal("residue removed before revalidation")
 	}
 }
-func TestSonyManifestAndCollisionGuards(t *testing.T) {
-	for _, scenario := range []string{"invalid", "escape", "missing proxy", "collision"} {
+func TestSonyProxyNeverBlocksOriginal(t *testing.T) {
+	for _, scenario := range []string{"proxy not in manifest", "escape", "missing proxy"} {
 		t.Run(scenario, func(t *testing.T) {
 			s := service(t)
 			sonyCard(t, s, "card", 1)
 			manifest := "card/PRIVATE/M4ROOT/MEDIAPRO.XML"
-			proxy := fileAt(t, s, "card/PRIVATE/M4ROOT/SUB/C0001S03.MP4")
 			switch scenario {
-			case "invalid":
-				writeSony(t, s, manifest, "<MediaProfile>")
+			case "proxy not in manifest":
+				writeSony(t, s, manifest, `<MediaProfile><Contents><Material uri="./CLIP/C0001.MP4"/></Contents></MediaProfile>`)
 			case "escape":
 				writeSony(t, s, manifest, `<MediaProfile><Contents><Material uri="./CLIP/C0001.MP4"><Proxy uri="../../../elsewhere.MP4"/></Material></Contents></MediaProfile>`)
 			case "missing proxy":
-				if err := os.Remove(filepath.Join(s.input, proxy.Path)); err != nil {
+				if err := os.Remove(filepath.Join(s.input, "card/PRIVATE/M4ROOT/SUB/C0001S03.MP4")); err != nil {
 					t.Fatal(err)
 				}
 			}
 			mustScan(t, s)
 			mustScan(t, s)
-			original := fileAt(t, s, "card/PRIVATE/M4ROOT/CLIP/C0001.MP4")
-			target := proxy
-			if scenario == "missing proxy" {
-				if s.state.Files[proxy.ID] != nil {
-					t.Fatal("removed proxy still listed")
-				}
-				target = original
+			importMedia(t, s)
+			s.state.CleanupArmed = true
+			if err := runCleanup(s); err != nil {
+				t.Fatal(err)
 			}
-			if scenario == "collision" {
-				plan, err := s.plan(Options{IDs: []string{proxy.ID}})
-				if err != nil {
-					t.Fatal(err)
-				}
-				dst := filepath.Join(s.media, plan[0].Destination)
-				if err := os.MkdirAll(filepath.Dir(dst), 0750); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(dst, []byte("existing"), 0640); err != nil {
-					t.Fatal(err)
-				}
-			}
-			plan, err := s.plan(Options{IDs: []string{target.ID}})
-			if err != nil || plan[0].Error == "" {
-				t.Fatal(plan, err)
+			if s.state.CleanupError != "" || s.state.CleanupArmed {
+				t.Fatal(s.state.CleanupError)
 			}
 		})
 	}

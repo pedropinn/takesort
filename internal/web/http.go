@@ -316,7 +316,7 @@ func (s *Service) queuePlan(o Options, p []PlanItem) {
 			f.Destination = deleteDestination
 		}
 		f.Status = StatusQueued
-		if f.Kind == "trash" {
+		if auxiliaryKind(f.Kind) {
 			f.Status = StatusPending
 		} else {
 			ids = append(ids, item.ID)

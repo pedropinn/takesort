@@ -8,7 +8,7 @@ import (
 )
 
 func metadataPending(f *File) bool {
-	if f.Kind == "unknown" || f.Kind == "trash" {
+	if auxiliaryKind(f.Kind) {
 		return false
 	}
 	return (f.Status == StatusPending || f.Status == StatusError) && (!f.MetadataRead || (capturedate.Eligible(f.Path) && !f.DateRead))

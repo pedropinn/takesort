@@ -5,15 +5,15 @@ Uma maneira facil de organizar suas filmagens. Copie tudo para uma pasta e o Tak
 Monitora a pasta `/media/temp` e organiza os arquivos em `/media/{YYYY}/{YYYY-MM-DD}/`.
 A mesma regra vale para a importação default, custom e automática, dentro de cada grupo:
 
-| Conteúdo do grupo | Vídeos | Fotos JPEG | RAW | Áudios | Proxies |
-|-------------------|--------|------------|-----|--------|---------|
-| Fotos e vídeos | `videos/` | `photo/` | `photo/raw/` | `audio/` | `videos/proxy/` |
-| Vídeos, sem fotos | Raiz | — | — | `audio/` | `proxy/` |
-| Fotos, sem vídeos | — | Raiz | `raw/` | `audio/` | — |
-| Somente áudio | — | — | — | Raiz | — |
+| Conteúdo do grupo | Vídeos | Fotos JPEG | RAW | Áudios |
+|-------------------|--------|------------|-----|--------|
+| Fotos e vídeos | `videos/` | `photo/` | `photo/raw/` | `audio/` |
+| Vídeos, sem fotos | Raiz | — | — | `audio/` |
+| Fotos, sem vídeos | — | Raiz | `raw/` | `audio/` |
+| Somente áudio | — | — | — | Raiz |
 
 No modo custom disponivel atravéz interface web, `MM-DD` e `câmera` ficam antes dessa organização quando selecionados.
-Proxies contam como vídeos e recebem extensão `.mp4`.
+Proxies (`.lrf`, `.lrv` e `M4ROOT/SUB/*.mp4` da Sony) não são importados: são excluídos da entrada, na hora no modo automático e na limpeza final no modo web, mesmo sem o vídeo original. Os que já foram importados continuam onde estão.
 Reconhece vídeos (`.mp4`, `.mov`, `.insv`, `.mts`, `.mxf`, ...), fotos (`.jpg`, `.heic`, `.png`, `.tiff`, ...) e RAW (`.dng`, `.arw`, `.cr3`, `.nef`, ...).
 Arquivos `.thm`, `.srt` e qualquer outro formato desconhecido (logs, sidecars do cartão) são excluídos.
 

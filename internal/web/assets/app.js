@@ -21,9 +21,10 @@ function scheduleDayProgress() {
   if (dayProgressFrame !== null) return;
   dayProgressFrame = requestAnimationFrame(() => { dayProgressFrame = null; renderDayMetadata(); });
 }
+const auxiliary = file => ["unknown", "trash", "proxy"].includes(file.kind);
 function hasPreview(file) { return ["photos", "videos", "proxy"].includes(file.kind); }
 function previewKey(file) { return file.previewKey || `${file.id}:${file.modified}`; }
-function cameraLabel(file) {if (["unknown", "trash"].includes(file.kind)) return "Arquivo auxiliar"; return (!file.metadataRead || (!file.dateRead && ["photos","videos","proxy"].includes(file.kind))) ? (file.camera ? `${file.camera} · Verificando metadados…` : "Verificando metadados…") : file.camera || "Câmera não identificada";}
+function cameraLabel(file) {if (auxiliary(file)) return "Arquivo auxiliar"; return (!file.metadataRead || (!file.dateRead && ["photos","videos"].includes(file.kind))) ? (file.camera ? `${file.camera} · Verificando metadados…` : "Verificando metadados…") : file.camera || "Câmera não identificada";}
 function previewFor(file) {
   const key = previewKey(file);
   if (previews.has(key)) {
@@ -90,7 +91,7 @@ function report(message, isError = true) {
   syncPage();
 }
 function invalidate() { ++planVersion; planned = null; $("review").hidden = true; $("custom-controls").hidden = false; }
-function eligible(file) { return !["unknown", "trash"].includes(file.kind) && ["pending", "error"].includes(file.status); }
+function eligible(file) { return !auxiliary(file) && ["pending", "error"].includes(file.status); }
 function chosenFiles() { return Object.values(state.files).filter(f => selected.has(f.id) && eligible(f)); }
 function chosenDays() { return [...new Set(chosenFiles().map(f => f.date))].sort(); }
 function syncSelection() {
@@ -191,11 +192,10 @@ function render() {
         label.append(selectionBox([file]), el("span", file.path)); card.append(label);
         if (file.sonyOriginal) card.append(el("small", `Original Sony: ${file.sonyOriginal}`));
         if (file.sonyXML) card.append(el("small", `Metadados Sony: ${file.sonyXML}`));
-        if (file.sonyIssue) card.append(el("p", file.sonyIssue, "error"));
-        if (["unknown", "trash"].includes(file.kind)) card.append(el("small", "Limpeza ao final de todas as importações, após conferência dos XMLs."));
+        if (auxiliary(file)) card.append(el("small", "Limpeza ao final de todas as importações, após conferência dos XMLs."));
         card.append(previewFor(file), el("small", `${formatSize(file.size)} · ${statuses[file.status] || file.status}`));
         const remaining = Math.max(0, Math.ceil((new Date(file.firstSeen).getTime() + 30 * 86400000 - Date.now()) / 86400000));
-        if (!["unknown", "trash"].includes(file.kind)) card.append(el("small", `${remaining} dias até importação padrão · ${file.cameraSource || "sem identificação"}`));
+        if (!auxiliary(file)) card.append(el("small", `${remaining} dias até importação padrão · ${file.cameraSource || "sem identificação"}`));
         if (file.conflict) card.append(el("p", "Câmeras divergentes na associação", "error"));
         if(file.status === "pending" && file.error) card.append(el("small",file.error));
         if(file.metadataEdit?.status === "queued" || file.metadataEdit?.status === "writing") card.append(el("small","Alterando data…"));
@@ -215,7 +215,7 @@ function render() {
   if (focusedToggle) $(focusedToggle)?.focus({preventScroll: true});
 }
 function metadataComplete(file) {
-  return file.metadataRead && (file.dateRead || !["photos", "videos", "proxy"].includes(file.kind));
+  return file.metadataRead && (file.dateRead || !["photos", "videos"].includes(file.kind));
 }
 function renderDayMetadata(days) {
   if (days) dayMetadataSummaries = new Map(days.map(day => [day.date, day]));
@@ -279,7 +279,7 @@ function modalSummary() {
   const files = chosenFiles(), days = chosenDays();
   $("custom-summary").textContent = files.length ? `${files.length} arquivos · ${days.length} dia${days.length === 1 ? "" : "s"} · ${formatSize(files.reduce((sum, f) => sum + f.size, 0))}\n${days.join(", ")}` : "Selecione arquivos ou dias na página para configurar a importação.";
   $("custom-summary").hidden = false;
-  const residues = Object.values(state.files).filter(f => f.status !== "done" && ["unknown", "trash"].includes(f.kind)).length;
+  const residues = Object.values(state.files).filter(f => f.status !== "done" && auxiliary(f)).length;
   $("custom-summary").textContent += `\nAo terminar todas as importações, a entrada será limpa (${residues} arquivos auxiliares atuais). XMLs Sony serão conferidos antes da exclusão.`;
   $("custom-controls").disabled = !files.length;
   renderDescriptions();
@@ -346,7 +346,7 @@ $("merge-days").onchange = () => {
 };
 $("exact-days").onchange = invalidate;
 $("separate-cameras").onchange = invalidate;
-function dateFiles() { return chosenFiles().filter(f => ["photos", "videos", "proxy"].includes(f.kind)); }
+function dateFiles() { return chosenFiles().filter(f => ["photos", "videos"].includes(f.kind)); }
 let editorDateChanged = false, editorCameraChanged = false;
 $("date-input").oninput = () => { editorDateChanged = true; };
 $("camera-input").oninput = () => { editorCameraChanged = true; };

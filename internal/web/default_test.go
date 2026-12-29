@@ -8,7 +8,7 @@ import (
 func TestDefaultDescriptionsPreserveAutomaticFolders(t *testing.T) {
 	s := service(t)
 	cases := []struct{ name, sub string }{
-		{"A.mp4", "videos"}, {"B.OSV", "videos"}, {"C.JPG", "photo"}, {"D.ARW", "photo/raw"}, {"E.DNG", "photo/raw"}, {"F.WAV", "audio"}, {"G.LRF", "videos/proxy"},
+		{"A.mp4", "videos"}, {"B.OSV", "videos"}, {"C.JPG", "photo"}, {"D.ARW", "photo/raw"}, {"E.DNG", "photo/raw"}, {"F.WAV", "audio"},
 	}
 	ids := []string{}
 	for _, c := range cases {
@@ -33,11 +33,7 @@ func TestDefaultDescriptionsPreserveAutomaticFolders(t *testing.T) {
 		t.Fatal("unselected files included")
 	}
 	for i, c := range cases {
-		name := c.name
-		if name == "G.LRF" {
-			name = "G.mp4"
-		}
-		want := filepath.Join("2026", "2026-11-17 trilha guararema", c.sub, name)
+		want := filepath.Join("2026", "2026-11-17 trilha guararema", c.sub, c.name)
 		if p[i].Destination != want {
 			t.Fatalf("got %s want %s", p[i].Destination, want)
 		}

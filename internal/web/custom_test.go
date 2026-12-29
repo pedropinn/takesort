@@ -124,7 +124,7 @@ func TestCustomMediaTypesAndDefault(t *testing.T) {
 	s := service(t)
 	for _, tt := range []struct{ name, directory string }{
 		{"A.mp4", ""}, {"B.JPG", ""}, {"C.ARW", "raw"},
-		{"D.WAV", ""}, {"E.LRF", "proxy"}, {"F.dNg", "raw"}, {"G.arw", "raw"},
+		{"D.WAV", ""}, {"F.dNg", "raw"}, {"G.arw", "raw"},
 	} {
 		name := tt.name
 		f := add(t, s, name)
@@ -134,11 +134,7 @@ func TestCustomMediaTypesAndDefault(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		destName := name
-		if f.Kind == "proxy" {
-			destName = "E.mp4"
-		}
-		want := filepath.Join("2026", "2026-05-31", tt.directory, destName)
+		want := filepath.Join("2026", "2026-05-31", tt.directory, name)
 		if p[0].Destination != want {
 			t.Fatal(p[0])
 		}
